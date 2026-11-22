@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Store } from '../store';
 import type { Book, Library } from '../types';
-import { SyncEngine, type Remote } from './engine';
+import { SyncEngine, type Remote, type SnapshotMeta } from './engine';
 
 class FakeStorage implements Storage {
   data = new Map<string, string>();
@@ -13,22 +13,56 @@ class FakeStorage implements Storage {
   setItem(k: string, v: string) { this.data.set(k, String(v)); }
 }
 
+/**
+ * Models Firestore with offline persistence: write() fires a latency-compensated snapshot
+ * (pendingWrites) and only settles on server ack; offline it never settles until goOnline().
+ * A rejected write is followed by a server snapshot that reverts the local view.
+ */
 class FakeRemote implements Remote {
   writes: Library[] = [];
+  server: unknown = null;
+  online = true;
   fail: unknown = null;
   listening = false;
-  private onDoc: ((lib: Library | null) => void) | null = null;
+  private queued: { doc: unknown; resolve: () => void }[] = [];
+  private onDoc: ((lib: Library | null, meta: SnapshotMeta) => void) | null = null;
   private onErr: ((e: unknown) => void) | null = null;
-  listen(onDoc: (lib: Library | null) => void, onError: (e: unknown) => void): () => void {
+  listen(onDoc: (lib: Library | null, meta: SnapshotMeta) => void, onError: (e: unknown) => void): () => void {
     this.onDoc = onDoc; this.onErr = onError; this.listening = true;
     return () => { this.onDoc = null; this.onErr = null; this.listening = false; };
   }
-  async write(lib: Library): Promise<void> {
-    if (this.fail) throw this.fail;
-    this.writes.push(JSON.parse(JSON.stringify(lib)));
+  write(lib: Library): Promise<void> {
+    const copy: Library = JSON.parse(JSON.stringify(lib));
+    this.writes.push(copy);
+    const d = doc(copy.books, copy.tombstones);
+    queueMicrotask(() => this.emit(d, { fromServer: this.online, pendingWrites: true }));
+    if (this.fail) {
+      const err = this.fail;
+      return new Promise((_, reject) => queueMicrotask(() => {
+        reject(err);
+        this.emit(this.server, { fromServer: true, pendingWrites: false });
+      }));
+    }
+    return new Promise(resolve => {
+      this.queued.push({ doc: d, resolve });
+      if (this.online) queueMicrotask(() => this.ack());
+    });
   }
-  /** Simulates a Firestore snapshot (raw doc data, as cloud.ts passes it). */
-  push(doc: unknown): void { this.onDoc?.(doc as Library | null); }
+  goOnline(): void { this.online = true; this.ack(); }
+  private ack(): void {
+    if (!this.queued.length) return;
+    const q = this.queued; this.queued = [];
+    this.server = q[q.length - 1].doc;
+    q.forEach(w => w.resolve());
+    this.emit(this.server, { fromServer: true, pendingWrites: false });
+  }
+  private emit(d: unknown, meta: SnapshotMeta): void {
+    this.onDoc?.(d === null ? null : JSON.parse(JSON.stringify(d)), meta);
+  }
+  /** Another device (or the console) changes the server doc. */
+  push(d: unknown): void { this.server = d; this.emit(d, { fromServer: true, pendingWrites: false }); }
+  /** A snapshot answered from the local cache only. */
+  pushCache(d: unknown): void { this.emit(d, { fromServer: false, pendingWrites: false }); }
   error(e: unknown): void { this.onErr?.(e); }
 }
 
@@ -133,43 +167,129 @@ describe('SyncEngine', () => {
     expect(titles(remote.writes[0])).toEqual(['Early', 'Remote']);
   });
 
-  it('write failure sets error, keeps local books, and syncNow retries', async () => {
+  it('write rejection sets error, keeps local books, does not loop, and syncNow retries', async () => {
     const eng = new SyncEngine(store, remote);
     eng.start();
     remote.push(doc([]));
     await flush();
-    remote.fail = new Error('boom');
+    remote.fail = new Error('permission-denied');
     store.add({ title: 'Kept', author: 'A', genre: 'Fiction' });
     await eng.syncNow();
+    await flush();
     expect(eng.status()).toBe('error');
     expect(titles(store.snapshot())).toEqual(['Kept']);
+    expect(remote.writes.length).toBe(1); // the reverting snapshot does not trigger a retry loop
 
     remote.fail = null;
     await eng.syncNow();
+    await flush();
     expect(eng.status()).toBe('synced');
-    expect(remote.writes.length).toBe(1);
-    expect(titles(remote.writes[0])).toEqual(['Kept']);
+    expect(remote.writes.length).toBe(2);
+    expect(titles(remote.server as Library)).toEqual(['Kept']);
   });
 
-  it('write failure while offline sets offline; next change retries', async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal('navigator', { ...navigator, onLine: false });
-    const eng = new SyncEngine(store, remote, { debounceMs: 50 });
+  it('offline: writes never settle, status is offline, syncNow resolves promptly', async () => {
+    vi.stubGlobal('navigator', { ...navigator, onLine: true });
+    const eng = new SyncEngine(store, remote);
     eng.start();
     remote.push(doc([]));
-    await vi.runAllTimersAsync();
-    remote.fail = new Error('unavailable');
-    store.add({ title: 'One', author: 'A', genre: 'Fiction' });
-    await vi.runAllTimersAsync();
-    expect(eng.status()).toBe('offline');
-    expect(titles(store.snapshot())).toEqual(['One']);
-
-    remote.fail = null;
-    store.add({ title: 'Two', author: 'A', genre: 'Fiction' });
-    await vi.runAllTimersAsync();
+    await flush();
     expect(eng.status()).toBe('synced');
+
+    remote.online = false;
+    vi.stubGlobal('navigator', { ...navigator, onLine: false });
+    window.dispatchEvent(new Event('offline'));
+    expect(eng.status()).toBe('offline');
+    store.add({ title: 'One', author: 'A', genre: 'Fiction' });
+    let done = false;
+    void eng.syncNow().then(() => { done = true; });
+    await flush();
+    expect(done).toBe(true);
+    expect(eng.status()).toBe('offline');
     expect(remote.writes.length).toBe(1);
-    expect(titles(remote.writes[0])).toEqual(['One', 'Two']);
+
+    // A second change while the first write is still queued is handed off too.
+    store.add({ title: 'Two', author: 'A', genre: 'Fiction' });
+    await eng.syncNow();
+    await flush();
+    expect(remote.writes.length).toBe(2);
+
+    vi.stubGlobal('navigator', { ...navigator, onLine: true });
+    window.dispatchEvent(new Event('online'));
+    expect(eng.status()).toBe('syncing');
+    remote.goOnline();
+    await flush();
+    expect(eng.status()).toBe('synced');
+    expect(titles(remote.server as Library)).toEqual(['One', 'Two']);
+    expect(remote.writes.length).toBe(2);
+    eng.stop();
+  });
+
+  it('a cache-only "no doc" snapshot never overwrites the cloud library', async () => {
+    store.add({ title: 'Local', author: 'A', genre: 'Fiction' });
+    const eng = new SyncEngine(store, remote, { debounceMs: 0 });
+    eng.start();
+    remote.pushCache(null);
+    await flush();
+    await eng.syncNow();
+    store.add({ title: 'Local 2', author: 'A', genre: 'Fiction' });
+    await new Promise(r => setTimeout(r, 5));
+    expect(remote.writes.length).toBe(0);
+    expect(eng.status()).toBe('syncing');
+
+    remote.push(doc([book('r', 'Cloud')]));
+    await flush();
+    expect(remote.writes.length).toBe(1);
+    expect(titles(remote.server as Library)).toEqual(['Cloud', 'Local', 'Local 2']);
+    expect(eng.status()).toBe('synced');
+    eng.stop();
+  });
+
+  it('a cached existing doc is merged in, but writes wait for the server', async () => {
+    const eng = new SyncEngine(store, remote);
+    eng.start();
+    remote.pushCache(doc([book('c', 'Cached')]));
+    await flush();
+    expect(titles(store.snapshot())).toEqual(['Cached']);
+    expect(remote.writes.length).toBe(0);
+    remote.push(doc([book('c', 'Cached')]));
+    await flush();
+    expect(remote.writes.length).toBe(0);
+    expect(eng.status()).toBe('synced');
+    eng.stop();
+  });
+
+  it('the doc disappearing after sync (account deleted) stops syncing and never re-uploads', async () => {
+    vi.useFakeTimers();
+    const eng = new SyncEngine(store, remote, { debounceMs: 10 });
+    eng.start();
+    remote.push(doc([book('a', 'Mine')]));
+    await vi.runAllTimersAsync();
+    remote.push(null);
+    await vi.runAllTimersAsync();
+    expect(eng.status()).toBe('deleted');
+    expect(remote.listening).toBe(false);
+    expect(remote.writes.length).toBe(0);
+    expect(titles(store.snapshot())).toEqual(['Mine']);
+    store.add({ title: 'Later', author: 'A', genre: 'Fiction' });
+    await eng.syncNow();
+    await vi.runAllTimersAsync();
+    expect(remote.writes.length).toBe(0);
+    eng.start(); // a deleted engine cannot be restarted
+    expect(remote.listening).toBe(false);
+  });
+
+  it('the doc disappearing after our first upload also counts as deleted', async () => {
+    store.add({ title: 'Local', author: 'A', genre: 'Fiction' });
+    const eng = new SyncEngine(store, remote);
+    eng.start();
+    remote.push(null);
+    await flush();
+    expect(remote.writes.length).toBe(1);
+    remote.push(null);
+    await flush();
+    expect(eng.status()).toBe('deleted');
+    expect(remote.writes.length).toBe(1);
   });
 
   it('listen errors set error status', () => {

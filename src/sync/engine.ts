@@ -2,14 +2,30 @@ import type { Book, Library } from '../types';
 import { isBook, fillUpdatedAt, type Store } from '../store';
 import { mergeLibraries, sameLibrary } from './merge';
 
+/** Where a snapshot came from (mirrors Firestore's snapshot metadata). */
+export interface SnapshotMeta {
+  /** False when Firestore answered from its local cache only (it may not know the server's doc). */
+  fromServer: boolean;
+  /** True while this snapshot includes local writes the server has not acknowledged yet. */
+  pendingWrites: boolean;
+}
+
 /** One person's library document, wherever it lives (Firestore in production, a fake in tests). */
 export interface Remote {
-  /** Calls onDoc with the raw document data (or null when it does not exist yet). */
-  listen(onDoc: (lib: Library | null) => void, onError: (e: unknown) => void): () => void;
+  /** Calls onDoc with the raw document data (or null when it does not exist) plus snapshot metadata. */
+  listen(onDoc: (lib: Library | null, meta: SnapshotMeta) => void, onError: (e: unknown) => void): () => void;
+  /**
+   * Hands the library to the backend. With Firestore offline persistence this promise only
+   * settles on server acknowledgement (never while offline), so the engine does not wait for it.
+   */
   write(lib: Library): Promise<void>;
 }
 
-export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+/**
+ * 'deleted': the remote document vanished after we had synced (account deleted here or on
+ * another device). Syncing stops for good; the UI should sign the person out.
+ */
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'deleted';
 
 const IGNORE = Symbol('ignore');
 
@@ -34,21 +50,31 @@ export function sanitizeRemote(raw: unknown): Library | null | typeof IGNORE {
   return { books, tombstones };
 }
 
+const EMPTY: Library = { books: [], tombstones: {} };
+
 /**
  * Keeps a Store and one Remote in step. Remote docs are always sanitised and merged
  * with local data (never applied raw); writes happen only when the merge differs from
  * what the remote already holds, so applying a remote change never echoes back.
+ *
+ * Writes start only after the first snapshot from the server, so a cache-only "no doc"
+ * can never overwrite the cloud library. Writes are handed off without waiting for the
+ * server ack (Firestore queues them offline); status comes from snapshot metadata and
+ * navigator.onLine.
  */
 export class SyncEngine {
   private debounceMs: number;
   private state: SyncStatus = 'idle';
   private statusSubs = new Set<(s: SyncStatus) => void>();
   private running = false;
-  private ready = false; // first remote doc (or null) seen
-  private lastRemote: Library | null = null;
+  private ready = false;       // a server snapshot has been seen; writes allowed
+  private lastRemote: Library | null = null; // what the remote holds (or will, once our write lands)
+  private inflight = 0;        // writes handed off but not yet acknowledged by the server
+  private errored = false;     // last write was rejected or the listener failed
+  private held = false;        // after a rejected write, wait for a local change or syncNow
+  private deleted = false;
   private unsubs: (() => void)[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private queue: Promise<void> = Promise.resolve();
   private gen = 0; // bumps on stop(), so stale async work is dropped
 
   constructor(private store: Store, private remote: Remote, opts?: { debounceMs?: number }) {
@@ -56,35 +82,44 @@ export class SyncEngine {
   }
 
   start(): void {
-    if (this.running) return;
+    if (this.running || this.deleted) return;
     this.running = true;
     this.ready = false;
     this.lastRemote = null;
-    this.set('syncing');
+    this.inflight = 0;
+    this.errored = this.held = false;
     const gen = this.gen;
     this.unsubs.push(this.store.subscribe(origin => {
       if (origin === 'local') this.schedule();
     }));
+    if (typeof window !== 'undefined') {
+      const net = () => { if (gen === this.gen) this.refresh(); };
+      window.addEventListener('online', net);
+      window.addEventListener('offline', net);
+      this.unsubs.push(() => {
+        window.removeEventListener('online', net);
+        window.removeEventListener('offline', net);
+      });
+    }
     this.unsubs.push(this.remote.listen(
-      raw => { if (gen === this.gen) this.onRemote(raw); },
-      e => { if (gen === this.gen) this.fail(e); },
+      (raw, meta) => { if (gen === this.gen) this.onRemote(raw, meta); },
+      () => { if (gen === this.gen) { this.errored = true; this.refresh(); } },
     ));
+    this.refresh();
   }
 
   stop(): void {
     if (!this.running) return;
-    this.running = false;
-    this.gen++;
-    this.unsubs.forEach(fn => fn());
-    this.unsubs = [];
-    this.clearTimer();
-    this.set('idle');
+    this.halt();
+    this.set(this.deleted ? 'deleted' : 'idle');
   }
 
-  /** Writes pending local changes now (also retries after a failure). */
+  /** Writes pending local changes now (also retries after a failure). Resolves promptly, even offline. */
   syncNow(): Promise<void> {
     this.clearTimer();
-    return this.enqueue();
+    this.held = false;
+    this.push();
+    return Promise.resolve();
   }
 
   status(): SyncStatus { return this.state; }
@@ -94,64 +129,102 @@ export class SyncEngine {
     return () => { this.statusSubs.delete(fn); };
   }
 
-  private onRemote(raw: unknown): void {
+  private halt(): void {
+    this.running = false;
+    this.gen++;
+    this.unsubs.forEach(fn => fn());
+    this.unsubs = [];
+    this.clearTimer();
+  }
+
+  private onRemote(raw: unknown, meta: SnapshotMeta): void {
     const remote = sanitizeRemote(raw);
     if (remote === IGNORE) {
-      if (!this.ready) this.set('error');
+      if (!this.ready) { this.errored = true; this.refresh(); }
       return;
     }
-    this.ready = true;
-    this.lastRemote = remote;
-    const merged = mergeLibraries(this.store.snapshot(), remote ?? { books: [], tombstones: {} });
-    this.store.replaceFromSync(merged);
-    if (remote === null || !sameLibrary(merged, remote)) {
-      this.clearTimer();
-      void this.enqueue();
-    } else if (this.timer === null) {
-      this.set('synced');
+    if (remote === null) {
+      if (!meta.fromServer) return; // cache doesn't know; wait for the server
+      if (this.ready && this.lastRemote !== null) {
+        // The doc existed and is now gone: deleted on purpose. Never re-upload.
+        this.deleted = true;
+        this.halt();
+        this.set('deleted');
+        return;
+      }
     }
+    if (meta.fromServer) this.ready = true;
+    // A rejected write stays an error until a local change or syncNow retries it.
+    if (meta.fromServer && !meta.pendingWrites && !this.held) this.errored = false;
+    if (this.ready) this.lastRemote = remote;
+    const merged = mergeLibraries(this.store.snapshot(), remote ?? EMPTY);
+    this.store.replaceFromSync(merged);
+    // While a write is in flight its settle handler reconciles (avoids racing a rejection's revert).
+    if (this.ready && !this.held && this.inflight === 0 && (remote === null || !sameLibrary(merged, remote))) {
+      this.clearTimer();
+      this.push();
+    }
+    this.refresh();
   }
 
   private schedule(): void {
     if (!this.running) return;
     this.clearTimer();
-    this.timer = setTimeout(() => { this.timer = null; void this.enqueue(); }, this.debounceMs);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.held = false;
+      this.push();
+    }, this.debounceMs);
   }
 
   private clearTimer(): void {
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
   }
 
-  private enqueue(): Promise<void> {
-    const gen = this.gen;
-    this.queue = this.queue.then(() => this.push(gen));
-    return this.queue;
-  }
-
-  /** Uploads merge(local, lastRemote) if it differs from the remote. Never throws. */
-  private async push(gen: number): Promise<void> {
-    if (gen !== this.gen || !this.running || !this.ready) return;
-    const merged = mergeLibraries(this.store.snapshot(), this.lastRemote ?? { books: [], tombstones: {} });
+  /** Hands merge(local, lastRemote) to the remote if it differs. Does not wait for the server. */
+  private push(): void {
+    if (!this.running || !this.ready) return;
+    const merged = mergeLibraries(this.store.snapshot(), this.lastRemote ?? EMPTY);
     this.store.replaceFromSync(merged);
-    if (this.lastRemote && sameLibrary(merged, this.lastRemote)) {
-      this.set('synced');
-      return;
-    }
-    this.set('syncing');
-    try {
-      await this.remote.write(merged);
-    } catch (e) {
-      if (gen === this.gen) this.fail(e);
-      return;
-    }
-    if (gen !== this.gen) return;
+    if (this.lastRemote && sameLibrary(merged, this.lastRemote)) { this.refresh(); return; }
+    const gen = this.gen;
+    const before = this.lastRemote;
     this.lastRemote = merged;
-    if (this.timer === null) this.set('synced');
+    this.inflight++;
+    this.errored = false;
+    let p: Promise<void>;
+    try { p = this.remote.write(merged); } catch (e) { p = Promise.reject(e); }
+    p.then(
+      () => {
+        if (gen !== this.gen) return;
+        this.inflight--;
+        // Catch up with anything that arrived while this write was in flight.
+        if (this.inflight === 0 && !this.held) this.push();
+        this.refresh();
+      },
+      () => {
+        if (gen !== this.gen) return;
+        // Rejected (for example by the rules): keep local data, retry on the next change or syncNow.
+        if (this.lastRemote === merged) this.lastRemote = before;
+        this.inflight--;
+        this.errored = true;
+        this.held = true;
+        this.refresh();
+      },
+    );
+    this.refresh();
   }
 
-  private fail(_e: unknown): void {
+  private refresh(): void {
+    if (!this.running) return;
     const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    this.set(offline ? 'offline' : 'error');
+    let s: SyncStatus;
+    if (this.deleted) s = 'deleted';
+    else if (offline) s = 'offline';
+    else if (this.errored) s = 'error';
+    else if (!this.ready || this.inflight > 0) s = 'syncing';
+    else s = 'synced';
+    this.set(s);
   }
 
   private set(s: SyncStatus): void {

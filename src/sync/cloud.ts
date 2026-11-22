@@ -9,7 +9,7 @@ import {
   EmailAuthProvider, type Auth, type User,
 } from 'firebase/auth';
 import {
-  initializeFirestore, persistentLocalCache, memoryLocalCache, doc, onSnapshot, setDoc,
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, memoryLocalCache, doc, onSnapshot, setDoc,
   deleteDoc, type Firestore,
 } from 'firebase/firestore';
 import { firebaseConfig } from '../firebaseConfig';
@@ -84,7 +84,10 @@ function makeAuth(app: FirebaseApp): Auth {
 
 function makeDb(app: FirebaseApp): Firestore {
   try {
-    return initializeFirestore(app, { ignoreUndefinedProperties: true, localCache: persistentLocalCache() });
+    return initializeFirestore(app, {
+      ignoreUndefinedProperties: true,
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    });
   } catch {
     return initializeFirestore(app, { ignoreUndefinedProperties: true, localCache: memoryLocalCache() });
   }
@@ -154,7 +157,11 @@ function createCloud(app: FirebaseApp): Cloud {
       return {
         listen(onDoc, onError) {
           // Raw data goes to the engine, which validates it before merging.
-          return onSnapshot(ref, snap => onDoc(snap.exists() ? (snap.data() as Library) : null), onError);
+          // Metadata changes too, so the engine sees cache -> server and pending -> acknowledged.
+          return onSnapshot(ref, { includeMetadataChanges: true }, snap => onDoc(
+            snap.exists() ? (snap.data() as Library) : null,
+            { fromServer: !snap.metadata.fromCache, pendingWrites: snap.metadata.hasPendingWrites },
+          ), onError);
         },
         async write(lib) {
           // Exactly the five fields firestore.rules allows; version and updatedAt are integers.
@@ -177,6 +184,9 @@ let loading: Promise<Cloud | null> | null = null;
 export async function loadCloud(): Promise<Cloud | null> {
   if (!firebaseConfig) return null;
   const config = firebaseConfig;
-  loading ??= Promise.resolve().then(() => createCloud(getApps()[0] ?? initializeApp(config)));
+  if (!loading) {
+    loading = Promise.resolve().then(() => createCloud(getApps()[0] ?? initializeApp(config)));
+    loading.catch(() => { loading = null; }); // allow a retry after a failed load
+  }
   return loading;
 }
