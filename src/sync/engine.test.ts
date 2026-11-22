@@ -292,6 +292,42 @@ describe('SyncEngine', () => {
     expect(remote.writes.length).toBe(1);
   });
 
+  it('a rejected first upload is an error, not a deleted account', async () => {
+    store.add({ title: 'Local', author: 'A', genre: 'Fiction' });
+    remote.fail = new Error('permission-denied');
+    const eng = new SyncEngine(store, remote);
+    eng.start();
+    remote.push(null); // new user: no doc on the server
+    await flush();
+    expect(remote.writes.length).toBe(1);
+    expect(eng.status()).toBe('error');
+    expect(remote.listening).toBe(true);
+    expect(titles(store.snapshot())).toEqual(['Local']);
+
+    remote.fail = null;
+    await eng.syncNow();
+    await flush();
+    expect(eng.status()).toBe('synced');
+    expect(titles(remote.server as Library)).toEqual(['Local']);
+    eng.stop();
+  });
+
+  it('reports syncing while the snapshot still has pending writes from another session', async () => {
+    const eng = new SyncEngine(store, remote);
+    eng.start();
+    remote.pushCache(doc([book('a', 'A')]));
+    // Server answers, but an earlier session's write is still unacknowledged.
+    (remote as unknown as { emit(d: unknown, m: SnapshotMeta): void })
+      .emit(doc([book('a', 'A')]), { fromServer: true, pendingWrites: true });
+    await flush();
+    expect(eng.status()).toBe('syncing');
+    remote.push(doc([book('a', 'A')]));
+    await flush();
+    expect(eng.status()).toBe('synced');
+    expect(remote.writes.length).toBe(0);
+    eng.stop();
+  });
+
   it('listen errors set error status', () => {
     const eng = new SyncEngine(store, remote);
     eng.start();

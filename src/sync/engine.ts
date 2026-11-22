@@ -69,6 +69,9 @@ export class SyncEngine {
   private running = false;
   private ready = false;       // a server snapshot has been seen; writes allowed
   private lastRemote: Library | null = null; // what the remote holds (or will, once our write lands)
+  private serverDoc: Library | null = null; // last doc the server confirmed (no pending writes)
+  private serverHadDoc = false; // the server has confirmed an existing doc at least once
+  private remotePending = false; // last snapshot still had unacknowledged writes (any tab/session)
   private inflight = 0;        // writes handed off but not yet acknowledged by the server
   private errored = false;     // last write was rejected or the listener failed
   private held = false;        // after a rejected write, wait for a local change or syncNow
@@ -87,6 +90,8 @@ export class SyncEngine {
     this.ready = false;
     this.lastRemote = null;
     this.inflight = 0;
+    this.serverDoc = null;
+    this.serverHadDoc = this.remotePending = false;
     this.errored = this.held = false;
     const gen = this.gen;
     this.unsubs.push(this.store.subscribe(origin => {
@@ -145,7 +150,9 @@ export class SyncEngine {
     }
     if (remote === null) {
       if (!meta.fromServer) return; // cache doesn't know; wait for the server
-      if (this.ready && this.lastRemote !== null) {
+      // Only a doc the server itself had can be "deleted". A null after our own rejected
+      // first upload is just Firestore reverting it (handled as an error by the write).
+      if (this.serverHadDoc) {
         // The doc existed and is now gone: deleted on purpose. Never re-upload.
         this.deleted = true;
         this.halt();
@@ -154,6 +161,11 @@ export class SyncEngine {
       }
     }
     if (meta.fromServer) this.ready = true;
+    this.remotePending = meta.pendingWrites;
+    if (meta.fromServer && !meta.pendingWrites) {
+      this.serverDoc = remote;
+      if (remote !== null) this.serverHadDoc = true;
+    }
     // A rejected write stays an error until a local change or syncNow retries it.
     if (meta.fromServer && !meta.pendingWrites && !this.held) this.errored = false;
     if (this.ready) this.lastRemote = remote;
@@ -188,7 +200,6 @@ export class SyncEngine {
     this.store.replaceFromSync(merged);
     if (this.lastRemote && sameLibrary(merged, this.lastRemote)) { this.refresh(); return; }
     const gen = this.gen;
-    const before = this.lastRemote;
     this.lastRemote = merged;
     this.inflight++;
     this.errored = false;
@@ -205,7 +216,8 @@ export class SyncEngine {
       () => {
         if (gen !== this.gen) return;
         // Rejected (for example by the rules): keep local data, retry on the next change or syncNow.
-        if (this.lastRemote === merged) this.lastRemote = before;
+        // Fall back to what the server last confirmed, so the retry compares against it.
+        this.lastRemote = this.serverDoc;
         this.inflight--;
         this.errored = true;
         this.held = true;
@@ -222,7 +234,7 @@ export class SyncEngine {
     if (this.deleted) s = 'deleted';
     else if (offline) s = 'offline';
     else if (this.errored) s = 'error';
-    else if (!this.ready || this.inflight > 0) s = 'syncing';
+    else if (!this.ready || this.inflight > 0 || this.remotePending) s = 'syncing';
     else s = 'synced';
     this.set(s);
   }
