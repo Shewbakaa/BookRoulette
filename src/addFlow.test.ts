@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { resolveScan, cleanInput } from './addFlow';
+import { resolveScan, cleanInput, classifyQuery } from './addFlow';
 import type { Book, BookInput } from './types';
 
 const book = (over: Partial<Book> = {}): Book => ({
@@ -53,5 +53,19 @@ describe('cleanInput', () => {
   it('keeps ISBN, custom genre and cover', () => {
     expect(cleanInput({ title: 'A', author: 'B', genre: 'Cozy  Fantasy', isbn: '978-0441172719', coverUrl: 'u' }))
       .toEqual({ ok: true, input: { title: 'A', author: 'B', genre: 'Cozy Fantasy', isbn: '978-0441172719', coverUrl: 'u' } });
+  });
+});
+
+describe('classifyQuery', () => {
+  it('treats a valid ISBN (with spaces or dashes) as an ISBN', () => {
+    expect(classifyQuery('978-0-441-17271-9')).toEqual({ kind: 'isbn', isbn: '9780441172719' });
+    expect(classifyQuery(' 0441172717 ')).toEqual({ kind: 'isbn', isbn: '9780441172719' });
+  });
+  it('treats words as a title/author search', () => {
+    expect(classifyQuery('  project  hail mary ')).toEqual({ kind: 'text', text: 'project hail mary' });
+  });
+  it('rejects empty or one-letter queries', () => {
+    expect(classifyQuery('   ')).toEqual({ kind: 'empty' });
+    expect(classifyQuery('a')).toEqual({ kind: 'empty' });
   });
 });

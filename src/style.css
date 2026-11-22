@@ -823,6 +823,60 @@ button { font: inherit; color: inherit; }
 }
 .add-manual { display: block; margin: 0 auto; }
 .add-rescan { display: block; margin: 6px auto 0; }
+
+/* search: ISBN, title or author */
+.add-or {
+  margin: 4px 0 6px;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.add-search { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 18px; }
+.add-search-input { flex: 1; }
+.add-search-input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.add-search-go { flex: none; padding: 9px 18px; }
+.add-searching {
+  margin: 6px 0 16px;
+  font: italic 400 17px var(--serif);
+  color: var(--muted);
+  animation: breathe 1.6s ease-in-out infinite;
+}
+.add-results { margin-bottom: 18px; }
+.add-results:empty { display: none; }
+.add-result {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.add-result:first-child { border-top: 1px solid var(--line); }
+.add-result .mini-cover { flex: none; width: 38px; height: 56px; }
+.add-result-meta { min-width: 0; }
+.add-result-title {
+  font: 400 18px/1.15 var(--serif);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.add-result-author { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.add-result-owned {
+  margin-top: 3px;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--brass);
+}
+.add-result:active { opacity: 0.7; }
+.add-result:focus-visible { outline: 1px solid var(--brass); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .add-searching { animation: none; } }
 .add-row { display: flex; gap: 10px; margin-top: 22px; }
 .add-row .btn { flex: 1; white-space: nowrap; padding-left: 12px; padding-right: 12px; }
 

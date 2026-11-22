@@ -1,7 +1,7 @@
 import type { Book, BookInput } from '../types';
-import { store } from '../store';
-import { lookupIsbn } from '../lookup';
-import { MSG, resolveScan } from '../addFlow';
+import { colorFor, store } from '../store';
+import { lookupIsbn, searchBooks } from '../lookup';
+import { MSG, classifyQuery, resolveScan } from '../addFlow';
 import { cameraErrorMessage, startScanner } from '../scanner';
 import { bookCard, miniCover } from './bookCard';
 import { bookForm } from './bookForm';
@@ -108,7 +108,7 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
     if (note) nodes.push(el('p', `add-note add-note-${note.kind}`, note.text));
     const form = bookForm(initial, (b) => save(b, form));
     nodes.push(form);
-    const again = btn('btn-tertiary add-rescan', 'Scan instead');
+    const again = btn('btn-tertiary add-rescan', 'Scan or search instead');
     again.addEventListener('click', () => showScan());
     nodes.push(again);
     swap(...nodes);
@@ -123,9 +123,17 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
     const p = el('p', 'looking-text', MSG.lookingUp);
     p.setAttribute('role', 'status');
     wrap.append(cover, p, el('p', 'looking-isbn', `ISBN ${isbn}`));
-    const manual = btn('btn-secondary add-manual', 'Enter manually');
-    manual.addEventListener('click', () => showForm({ isbn }, MSG.manual));
-    swap(wrap, manual); // swap() bumps token, so the late lookup result is dropped
+    swap(wrap, manualButton({ isbn }, 'Enter manually')); // swap() bumps token, so the late lookup result is dropped
+  };
+
+  /** ISBN lookup came back empty: offer a title search before the blank form. */
+  const showNotFound = (isbn: string): void => {
+    sheet.setTitle(MSG.manual);
+    swap(
+      el('p', 'add-note add-note-warn', `No book found for ISBN ${isbn}. Try the title or author:`),
+      searchBox(),
+      manualButton({ isbn }),
+    );
   };
 
   const showDuplicate = (existing: Book): void => {
@@ -167,9 +175,81 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
         showForm(outcome.input, MSG.found);
         return;
       case 'notFound':
-        showForm({ isbn: outcome.isbn }, MSG.manual, { text: MSG.notFound, kind: 'warn' });
+        showNotFound(outcome.isbn);
         return;
     }
+  };
+
+  /** A book already on the shelf: same ISBN, or same title and author. */
+  const onShelf = (b: BookInput): Book | undefined => {
+    const key = (x: { title: string; author: string }): string => `${x.title}|${x.author}`.toLowerCase().trim();
+    return store.books().find((x) => (b.isbn && x.isbn === b.isbn) || key(x) === key(b));
+  };
+
+  /** "ISBN, title or author" box. An ISBN is looked up like a scan; words search by title/author. */
+  const searchBox = (value = ''): HTMLFormElement => {
+    const form = el('form', 'add-search');
+    form.setAttribute('role', 'search');
+    const input = el('input', 'add-search-input bf-input');
+    input.type = 'search';
+    input.name = 'q';
+    input.value = value;
+    input.placeholder = MSG.searchHint;
+    input.setAttribute('aria-label', 'Search by ISBN, title or author');
+    input.setAttribute('enterkeyhint', 'search');
+    input.autocomplete = 'off';
+    const go = btn('btn-primary add-search-go', 'Search');
+    go.type = 'submit';
+    form.append(input, go);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = classifyQuery(input.value);
+      if (q.kind === 'empty') { input.focus(); return; }
+      input.blur(); // drop the iPhone keyboard so results are visible
+      if (q.kind === 'isbn') void handle(q.isbn);
+      else void showResults(q.text);
+    });
+    return form;
+  };
+
+  const manualButton = (initial: Partial<BookInput>, label = 'Can’t find it? Add it manually'): HTMLButtonElement => {
+    const b = btn('btn-secondary add-manual', label);
+    b.addEventListener('click', () => showForm(initial, MSG.manual));
+    return b;
+  };
+
+  const resultRow = (r: BookInput, i: number): HTMLButtonElement => {
+    const row = el('button', 'add-result');
+    row.type = 'button';
+    const preview: Book = { ...r, id: `result-${i}`, color: colorFor(r.title), status: 'unread', addedAt: 0 };
+    const meta = el('div', 'add-result-meta');
+    meta.append(el('div', 'add-result-title', r.title), el('div', 'add-result-author', r.author || 'Unknown author'));
+    const owned = onShelf(r);
+    if (owned) meta.append(el('div', 'add-result-owned', 'On your shelf'));
+    row.append(miniCover(preview), meta);
+    row.addEventListener('click', () => {
+      const dupe = onShelf(r);
+      if (dupe) { toast(MSG.duplicate, 'warn'); showDuplicate(dupe); return; }
+      showForm(r, MSG.found);
+    });
+    return row;
+  };
+
+  const showResults = async (query: string): Promise<void> => {
+    sheet.setTitle('Find a book');
+    const status = el('p', 'add-searching', MSG.searching);
+    status.setAttribute('role', 'status');
+    const list = el('div', 'add-results');
+    const my = swap(searchBox(query), status, list, manualButton({ title: query }));
+    const found = await searchBooks(query);
+    if (my !== token || sheet.closed) return; // user moved on
+    if (!found.length) {
+      status.className = 'add-note add-note-warn';
+      status.textContent = MSG.noResults;
+      return;
+    }
+    status.remove();
+    list.append(...found.map(resultRow));
   };
 
   const showScan = (): void => {
@@ -185,9 +265,8 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
     const starting = el('div', 'scan-starting', 'Starting camera…');
     cam.append(viewport, frame, starting);
     const hint = el('p', 'add-hint', 'Point at the barcode on the back');
-    const manual = btn('btn-secondary add-manual', 'Enter manually');
-    manual.addEventListener('click', () => showForm({}, MSG.manual));
-    const my = swap(cam, hint, manual);
+    const or = el('p', 'add-or', 'Won’t scan? Search instead');
+    const my = swap(cam, hint, or, searchBox(), manualButton({}, 'Add it manually'));
 
     startScanner(viewport, (isbn) => { void handle(isbn); })
       .then((stop) => {
@@ -197,7 +276,11 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
       })
       .catch((err: unknown) => {
         if (my !== token || sheet.closed) return;
-        showForm({}, MSG.manual, { text: cameraErrorMessage(err), kind: 'info' });
+        // No camera: keep the search box, explain in place of the viewfinder.
+        sheet.setTitle(MSG.manual);
+        cam.replaceWith(el('p', 'add-note add-note-info', cameraErrorMessage(err)));
+        hint.remove();
+        or.textContent = 'Search for your book';
       });
   };
 

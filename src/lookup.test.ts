@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { lookupIsbn } from './lookup';
+import { lookupIsbn, searchBooks } from './lookup';
 
 const ISBN = '9780140328721';
 const json = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) } as Response);
@@ -72,5 +72,43 @@ describe('lookupIsbn timeout', () => {
       expect(await p).toBeNull();
       expect(signals).toBe(2);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('searchBooks', () => {
+  const g = {
+    totalItems: 3,
+    items: [
+      { volumeInfo: {
+        title: 'Project Hail Mary', authors: ['Andy Weir'], categories: ['Fiction / Science Fiction'],
+        industryIdentifiers: [{ type: 'ISBN_10', identifier: '0593135202' }, { type: 'ISBN_13', identifier: '9780593135204' }],
+        imageLinks: { thumbnail: 'http://books.google.com/p?id=2&zoom=1' },
+      } },
+      { volumeInfo: { title: 'Project Hail Mary', authors: ['Andy Weir'] } }, // same book again: deduped
+      { volumeInfo: { authors: ['No Title'] } }, // dropped
+    ],
+  };
+
+  it('maps Google results with ISBN-13, https cover and normalized genre', async () => {
+    const f = vi.fn(async () => json(g)) as unknown as typeof fetch;
+    const r = await searchBooks('hail mary', f);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ title: 'Project Hail Mary', author: 'Andy Weir', isbn: '9780593135204', genre: 'Sci-Fi' });
+    expect(r[0].coverUrl!.startsWith('https://')).toBe(true);
+    expect(String((f as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0])).toContain('q=hail%20mary');
+  });
+
+  it('falls back to Open Library search when Google finds nothing', async () => {
+    const olSearch = { docs: [{ title: 'Circe', author_name: ['Madeline Miller'], subject: ['Fantasy fiction'], isbn: ['9780316556347'], cover_i: 42 }] };
+    const f = (async (u: string) => (u.includes('googleapis') ? json({ totalItems: 0 }) : json(olSearch))) as unknown as typeof fetch;
+    const r = await searchBooks('circe', f);
+    expect(r[0]).toMatchObject({ title: 'Circe', author: 'Madeline Miller', isbn: '9780316556347', genre: 'Fantasy' });
+    expect(r[0].coverUrl).toBe('https://covers.openlibrary.org/b/id/42-L.jpg?default=false');
+  });
+
+  it('returns [] on network failure and for blank queries, never throws', async () => {
+    const f = (async () => { throw new Error('offline'); }) as unknown as typeof fetch;
+    expect(await searchBooks('dune', f)).toEqual([]);
+    expect(await searchBooks('   ', f)).toEqual([]);
   });
 });

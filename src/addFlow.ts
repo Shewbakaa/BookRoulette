@@ -8,7 +8,21 @@ export const MSG = {
   notFound: 'Couldn’t find it. Add it manually',
   duplicate: 'Already on your shelf',
   manual: 'Add a book',
+  searching: 'Searching…',
+  noResults: 'No matches. Try other words or add it manually',
+  searchHint: 'ISBN, title or author',
 } as const;
+
+export type Query = { kind: 'isbn'; isbn: string } | { kind: 'text'; text: string } | { kind: 'empty' };
+
+/** What the search box was given: a valid ISBN (looked up like a scan) or words to search. */
+export function classifyQuery(raw: string): Query {
+  const text = raw.trim().replace(/\s+/g, ' ');
+  const isbn = normalizeIsbn(text);
+  if (isbn) return { kind: 'isbn', isbn };
+  if (text.length < 2) return { kind: 'empty' };
+  return { kind: 'text', text };
+}
 
 export type ScanOutcome =
   | { kind: 'invalid' }
