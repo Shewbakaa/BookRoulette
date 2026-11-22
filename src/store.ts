@@ -26,8 +26,7 @@ function isBook(x: unknown): x is Book {
     (b.status === 'unread' || b.status === 'reading' || b.status === 'finished') &&
     (b.isbn === undefined || typeof b.isbn === 'string') &&
     (b.coverUrl === undefined || typeof b.coverUrl === 'string') &&
-    (b.finishedAt === undefined || typeof b.finishedAt === 'number') &&
-    (b.updatedAt === undefined || typeof b.updatedAt === 'number');
+    (b.finishedAt === undefined || typeof b.finishedAt === 'number');
 }
 
 function fillUpdatedAt(b: Book): Book {
@@ -95,8 +94,9 @@ export class Store {
 
   private commit(origin: ChangeOrigin = 'local'): void {
     try {
-      this.storage?.setItem(KEY, JSON.stringify(this.list));
+      // Tombstones first: if the second write fails, a book may linger but is never lost unrecorded.
       this.storage?.setItem(TOMB_KEY, JSON.stringify(this.tombs));
+      this.storage?.setItem(KEY, JSON.stringify(this.list));
     } catch { // quota/private mode
       this.durable = false;
       this.errSubs.forEach(fn => fn());
@@ -160,14 +160,16 @@ export class Store {
     const b = this.list.find(x => x.id === id);
     if (!b) return;
     const { isbn: rawIsbn, ...rest } = patch;
+    const before = JSON.stringify(b);
     Object.assign(b, rest);
-    b.updatedAt = Date.now();
     if ('isbn' in patch) {
       const n = rawIsbn ? normalizeIsbn(rawIsbn) : null;
       if (!n) delete b.isbn;
       else if (!this.list.some(x => x.id !== id && x.isbn === n)) b.isbn = n;
       // else: ISBN belongs to another book; keep this book's current ISBN unchanged.
     }
+    if (JSON.stringify(b) === before) return;
+    b.updatedAt = Date.now();
     this.commit();
   }
 
@@ -184,6 +186,7 @@ export class Store {
     const b = this.list.find(x => x.id === id);
     if (!b) return;
     if (s === 'reading') { this.startReading(id); return; }
+    if (b.status === s) return;
     this.apply(b, s);
     this.commit();
   }
@@ -198,6 +201,7 @@ export class Store {
   startReading(id: string): Book | null {
     const target = this.list.find(x => x.id === id);
     if (!target) return null;
+    if (target.status === 'reading') return null;
     const prev = this.list.find(x => x.status === 'reading' && x.id !== id);
     if (prev) this.apply(prev, 'unread');
     this.apply(target, 'reading');
@@ -236,6 +240,9 @@ export class Store {
       if (copy.status === 'reading') {
         if (reading) { copy.status = 'unread'; delete copy.finishedAt; } else reading = true;
       }
+      // Restoring a backup is a fresh local change: it must beat any older deletion record.
+      copy.updatedAt = Date.now();
+      delete this.tombs[copy.id];
       this.list.push(copy);
       ids.add(copy.id);
       if (copy.isbn) isbns.add(copy.isbn);

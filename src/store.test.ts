@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Store } from './store';
 import type { BookInput } from './types';
+import { mergeLibraries } from './sync/merge';
 
 class FakeStorage implements Storage {
   data = new Map<string, string>();
@@ -234,14 +235,14 @@ describe('Store change times and tombstones', () => {
       { ...base, id: 'c', addedAt: 5, updatedAt: 'x' },
     ]));
     const bs = new Store(s).books();
-    expect(bs.map(b => [b.id, b.updatedAt])).toEqual([['a', 5], ['b', 9]]);
+    expect(bs.map(b => [b.id, b.updatedAt])).toEqual([['a', 5], ['b', 9], ['c', 5]]);
   });
-  it('importJson sets updatedAt when missing', () => {
+  it('importJson stamps imported books with a fresh updatedAt', () => {
     const { store } = mk();
     const book = { id: 'z', title: 'T', author: 'A', genre: 'G', color: '#000', status: 'unread', addedAt: 7 };
     const r = store.importJson(JSON.stringify({ app: 'bookroulette', version: 1, books: [book] }));
     expect(r.ok).toBe(true);
-    expect(store.books()[0].updatedAt).toBe(7);
+    expect(store.books()[0].updatedAt).toBeGreaterThan(7);
   });
   it('replaceFromSync notifies remote and returns false when identical', () => {
     const { store } = mk();
@@ -262,5 +263,49 @@ describe('Store change times and tombstones', () => {
     store.subscribe(o => { origins.push(o); });
     added(store, inp('Dune'));
     expect(origins).toEqual(['local']);
+  });
+  it('restoring a backup survives a merge with an older tombstone', () => {
+    const { store } = mk();
+    const b = added(store, inp('Dune'));
+    const backup = store.exportJson();
+    store.remove(b.id);
+    expect(store.importJson(backup)).toEqual({ ok: true, added: 1 });
+    expect(store.snapshot().tombstones[b.id]).toBeUndefined();
+    const m = mergeLibraries(store.snapshot(), { books: [], tombstones: { [b.id]: Date.now() - 1000 } });
+    expect(m.books.map(x => x.id)).toEqual([b.id]);
+  });
+  it('no-op mutations do not bump, commit or notify', async () => {
+    const { vi } = await import('vitest');
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1000);
+      const { store } = mk();
+      const b = added(store, inp('Dune', '9780441172719'));
+      const other = added(store, inp('Other', '9780306406157'));
+      store.setStatus(b.id, 'finished');
+      store.startReading(other.id);
+      const calls: string[] = [];
+      store.subscribe(o => { calls.push(o); });
+      vi.setSystemTime(5000);
+      store.update(b.id, { title: 'Dune' });
+      store.update(b.id, { isbn: '9780306406157' }); // belongs to another book
+      store.setStatus(b.id, 'finished');
+      expect(store.startReading(other.id)).toBeNull();
+      store.setStatus(other.id, 'reading');
+      expect(calls).toEqual([]);
+      const bs = store.books();
+      expect(bs.find(x => x.id === b.id)!.updatedAt).toBe(1000);
+      expect(bs.find(x => x.id === b.id)!.finishedAt).toBe(1000);
+      expect(bs.find(x => x.id === other.id)!.updatedAt).toBe(1000);
+    } finally { vi.useRealTimers(); }
+  });
+  it('writes tombstones before books', () => {
+    const s = new FakeStorage();
+    const keys: string[] = [];
+    const orig = s.setItem.bind(s);
+    s.setItem = (k: string, v: string) => { keys.push(k); orig(k, v); };
+    const store = new Store(s);
+    added(store, inp('Dune'));
+    expect(keys).toEqual(['bookroulette.tombstones.v1', 'bookroulette.v1']);
   });
 });

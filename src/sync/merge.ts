@@ -37,6 +37,7 @@ export function mergeLibraries(a: Library, b: Library, now = Date.now()): Librar
   // Same ISBN under two ids: earliest addedAt id, newest copy's fields.
   const groups = new Map<string, Book[]>();
   const rest: Book[] = [];
+  const extra: Record<string, number> = {};
   for (const bk of books) {
     if (!bk.isbn) { rest.push(bk); continue; }
     const g = groups.get(bk.isbn);
@@ -46,11 +47,20 @@ export function mergeLibraries(a: Library, b: Library, now = Date.now()): Librar
     if (g.length === 1) { rest.push(g[0]); continue; }
     const keeper = [...g].sort(byAdded)[0];
     const latest = g.reduce(newer);
+    // Record the losing ids as deleted so a stale device cannot bring them back.
+    for (const bk of g) {
+      if (bk.id !== keeper.id) extra[bk.id] = Math.max(extra[bk.id] ?? -Infinity, bk.updatedAt);
+    }
     rest.push({ ...latest, id: keeper.id, addedAt: keeper.addedAt });
   }
+  for (const [id, at] of Object.entries(extra)) tombs[id] = Math.max(tombs[id] ?? -Infinity, at);
   books = rest.map(bk => ({ ...bk }));
 
-  // At most one book is being read: the most recently changed one.
+  // At most one book is being read: the most recently changed one (ties: smaller id).
+  // Losers are demoted WITHOUT bumping updatedAt. That keeps the merge deterministic and
+  // order-independent: the same inputs always pick the same winner, and re-merging the
+  // output (one reading book left) changes nothing, so it is idempotent. A demoted copy
+  // re-appearing from a stale device is demoted again the same way.
   const reading = books.filter(bk => bk.status === 'reading');
   if (reading.length > 1) {
     const keep = reading.reduce((x, y) =>

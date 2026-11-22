@@ -68,6 +68,21 @@ describe('mergeLibraries', () => {
   });
 });
 
+describe('isbn dedupe resurrection', () => {
+  it('deleting the keeper does not let a stale loser id come back', () => {
+    const x = bk('x', { isbn: '9780441172719', addedAt: 10, updatedAt: 10 });
+    const y = bk('y', { isbn: '9780441172719', addedAt: 20, updatedAt: 50 });
+    const merged = mergeLibraries(lib([x]), lib([y]), 1000);
+    expect(merged.tombstones.y).toBe(50);
+    // device A deletes the keeper; device B is stale and still has y
+    const a = lib([], { ...merged.tombstones, x: 500 });
+    const m = mergeLibraries(a, lib([y]), 1000);
+    expect(ids(m)).toEqual([]);
+    expect(sameLibrary(m, mergeLibraries(lib([y]), a, 1000))).toBe(true);
+    expect(sameLibrary(mergeLibraries(m, m, 1000), m)).toBe(true);
+  });
+});
+
 describe('sameLibrary', () => {
   it('ignores book order', () => {
     expect(sameLibrary(lib([bk('a'), bk('b')]), lib([bk('b'), bk('a')]))).toBe(true);
