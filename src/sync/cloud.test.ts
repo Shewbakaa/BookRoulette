@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { authErrorMessage, loadCloud } from './cloud';
+
+// The real project config is committed; these tests cover the "no config" path.
+vi.mock('../firebaseConfig', () => ({ firebaseConfig: null }));
 
 const err = (code: string) => Object.assign(new Error(code), { code });
 
