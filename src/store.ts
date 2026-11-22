@@ -17,7 +17,7 @@ export function colorFor(title: string): string {
 }
 
 /** Validates a stored/imported book; updatedAt may be missing in old data. */
-function isBook(x: unknown): x is Book {
+export function isBook(x: unknown): x is Book {
   if (!x || typeof x !== 'object') return false;
   const b = x as Record<string, unknown>;
   return typeof b.id === 'string' && typeof b.title === 'string' &&
@@ -29,7 +29,7 @@ function isBook(x: unknown): x is Book {
     (b.finishedAt === undefined || typeof b.finishedAt === 'number');
 }
 
-function fillUpdatedAt(b: Book): Book {
+export function fillUpdatedAt(b: Book): Book {
   if (typeof b.updatedAt !== 'number') b.updatedAt = b.finishedAt ?? b.addedAt;
   return b;
 }
