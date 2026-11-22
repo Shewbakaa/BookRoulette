@@ -4,7 +4,7 @@ import type { Book, BookInput } from './types';
 
 const book = (over: Partial<Book> = {}): Book => ({
   id: '1', title: 'Dune', author: 'Frank Herbert', genre: 'Sci-Fi', color: '#fff',
-  status: 'unread', addedAt: 1, isbn: '9780441172719', ...over,
+  status: 'unread', addedAt: 1, updatedAt: 1, isbn: '9780441172719', ...over,
 });
 const dune: BookInput = { title: 'Dune', author: 'Frank Herbert', genre: 'Sci-Fi', coverUrl: 'https://x/c.jpg' };
 

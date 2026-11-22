@@ -221,7 +221,7 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
   const resultRow = (r: BookInput, i: number): HTMLButtonElement => {
     const row = el('button', 'add-result');
     row.type = 'button';
-    const preview: Book = { ...r, id: `result-${i}`, color: colorFor(r.title), status: 'unread', addedAt: 0 };
+    const preview: Book = { ...r, id: `result-${i}`, color: colorFor(r.title), status: 'unread', addedAt: 0, updatedAt: 0 };
     const meta = el('div', 'add-result-meta');
     meta.append(el('div', 'add-result-title', r.title), el('div', 'add-result-author', r.author || 'Unknown author'));
     const owned = onShelf(r);

@@ -41,6 +41,7 @@ function previewBook(v: { title: string; author: string; genre: string; coverUrl
     color: colorFor(title),
     status: 'unread',
     addedAt: 0,
+    updatedAt: 0,
     ...(v.coverUrl ? { coverUrl: v.coverUrl } : {}),
   };
 }

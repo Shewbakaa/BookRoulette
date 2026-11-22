@@ -13,7 +13,7 @@ vi.mock('../store', () => ({ store: { setStatus: (...a: unknown[]) => setStatus(
 const { renderReadingBanner } = await import('./readingBanner');
 const fx = await import('./fx');
 
-const book: Book = { id: 'r1', title: 'Circe <i>', author: 'M', genre: 'Fantasy', color: '#aa3366', status: 'reading', addedAt: 1 };
+const book: Book = { id: 'r1', title: 'Circe <i>', author: 'M', genre: 'Fantasy', color: '#aa3366', status: 'reading', addedAt: 1, updatedAt: 1 };
 const flush = () => new Promise((r) => setTimeout(r, 0));
 let root: HTMLElement;
 

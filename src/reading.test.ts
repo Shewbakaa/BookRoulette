@@ -3,7 +3,7 @@ import { bannerKey, needsSwap, swapMessage } from './reading';
 import type { Book } from './types';
 
 const mk = (id: string, over: Partial<Book> = {}): Book => ({
-  id, title: `T-${id}`, author: 'A', genre: 'Fiction', color: '#123456', status: 'unread', addedAt: 1, ...over,
+  id, title: `T-${id}`, author: 'A', genre: 'Fiction', color: '#123456', status: 'unread', addedAt: 1, updatedAt: 1, ...over,
 });
 
 describe('needsSwap', () => {

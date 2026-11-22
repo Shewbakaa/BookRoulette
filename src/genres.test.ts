@@ -3,7 +3,7 @@ import { GENRES, normalizeGenre, allGenres } from './genres';
 import type { Book } from './types';
 
 const mk = (genre: string, status: Book['status'] = 'unread'): Book => ({
-  id: genre + status + Math.random(), title: 't', author: 'a', genre, color: '#000', status, addedAt: 0,
+  id: genre + status + Math.random(), title: 't', author: 'a', genre, color: '#000', status, addedAt: 0, updatedAt: 0,
 });
 
 describe('normalizeGenre', () => {

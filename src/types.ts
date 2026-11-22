@@ -11,9 +11,15 @@ export interface Book {
   status: BookStatus;
   addedAt: number;
   finishedAt?: number;
+  updatedAt: number;
 }
 
 export type BookInput = Pick<Book, 'title' | 'author' | 'genre'> & {
   isbn?: string;
   coverUrl?: string;
 };
+
+export interface Library {
+  books: Book[];
+  tombstones: Record<string, number>;
+}

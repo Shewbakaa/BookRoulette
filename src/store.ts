@@ -1,7 +1,10 @@
-import type { Book, BookInput, BookStatus } from './types';
+import type { Book, BookInput, BookStatus, Library } from './types';
+import { sameLibrary } from './sync/merge';
 import { normalizeIsbn } from './isbn';
 
 const KEY = 'bookroulette.v1';
+const TOMB_KEY = 'bookroulette.tombstones.v1';
+export type ChangeOrigin = 'local' | 'remote';
 // Book-cloth colours: terracotta, forest, navy, oxblood, mustard, slate, plum, olive.
 // Only new books use these; stored books keep their saved colour.
 const PALETTE = ['#a4532f', '#2f4a3a', '#1e2a44', '#6b2430', '#a07a2a', '#3f4a52', '#4f3550', '#5b5a32'];
@@ -13,6 +16,7 @@ export function colorFor(title: string): string {
   return PALETTE[h % PALETTE.length];
 }
 
+/** Validates a stored/imported book; updatedAt may be missing in old data. */
 function isBook(x: unknown): x is Book {
   if (!x || typeof x !== 'object') return false;
   const b = x as Record<string, unknown>;
@@ -22,7 +26,13 @@ function isBook(x: unknown): x is Book {
     (b.status === 'unread' || b.status === 'reading' || b.status === 'finished') &&
     (b.isbn === undefined || typeof b.isbn === 'string') &&
     (b.coverUrl === undefined || typeof b.coverUrl === 'string') &&
-    (b.finishedAt === undefined || typeof b.finishedAt === 'number');
+    (b.finishedAt === undefined || typeof b.finishedAt === 'number') &&
+    (b.updatedAt === undefined || typeof b.updatedAt === 'number');
+}
+
+function fillUpdatedAt(b: Book): Book {
+  if (typeof b.updatedAt !== 'number') b.updatedAt = b.finishedAt ?? b.addedAt;
+  return b;
 }
 
 class MemoryStorage {
@@ -47,7 +57,8 @@ export type AddResult = { ok: true; book: Book } | { ok: false; reason: 'duplica
 
 export class Store {
   private list: Book[] = [];
-  private subs = new Set<() => void>();
+  private tombs: Record<string, number> = {};
+  private subs = new Set<(origin: ChangeOrigin) => void>();
   private errSubs = new Set<() => void>();
   private storage: Storage | null;
   private durable: boolean;
@@ -56,6 +67,7 @@ export class Store {
     this.storage = storage ?? defaultStorage();
     this.durable = !(this.storage as unknown instanceof MemoryStorage);
     this.load();
+    this.loadTombstones();
   }
 
   private load(): void {
@@ -63,20 +75,33 @@ export class Store {
       const raw = this.storage?.getItem(KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) this.list = parsed.filter(isBook);
+      if (Array.isArray(parsed)) this.list = parsed.filter(isBook).map(fillUpdatedAt);
     } catch {
       this.list = [];
     }
   }
 
-  private commit(): void {
+  private loadTombstones(): void {
+    try {
+      const raw = this.storage?.getItem(TOMB_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (!p || typeof p !== 'object' || Array.isArray(p)) return;
+      for (const [id, at] of Object.entries(p)) if (typeof at === 'number') this.tombs[id] = at;
+    } catch {
+      this.tombs = {};
+    }
+  }
+
+  private commit(origin: ChangeOrigin = 'local'): void {
     try {
       this.storage?.setItem(KEY, JSON.stringify(this.list));
+      this.storage?.setItem(TOMB_KEY, JSON.stringify(this.tombs));
     } catch { // quota/private mode
       this.durable = false;
       this.errSubs.forEach(fn => fn());
     }
-    this.subs.forEach(fn => fn());
+    this.subs.forEach(fn => fn(origin));
   }
 
   /** False when books only live in memory (storage unavailable or a write failed). */
@@ -90,7 +115,20 @@ export class Store {
 
   books(): Book[] { return this.list.map(b => ({ ...b })); }
 
-  subscribe(fn: () => void): () => void {
+  snapshot(): Library {
+    return { books: this.list.map(b => ({ ...b })), tombstones: { ...this.tombs } };
+  }
+
+  /** Replace local data with a merged library from sync. False (and silent) when unchanged. */
+  replaceFromSync(lib: Library): boolean {
+    if (sameLibrary(this.snapshot(), lib)) return false;
+    this.list = lib.books.map(b => ({ ...b }));
+    this.tombs = { ...lib.tombstones };
+    this.commit('remote');
+    return true;
+  }
+
+  subscribe(fn: (origin: ChangeOrigin) => void): () => void {
     this.subs.add(fn);
     return () => { this.subs.delete(fn); };
   }
@@ -109,6 +147,7 @@ export class Store {
       color: colorFor(input.title),
       status: 'unread',
       addedAt: Date.now(),
+      updatedAt: Date.now(),
       ...(isbn ? { isbn } : {}),
       ...(input.coverUrl ? { coverUrl: input.coverUrl } : {}),
     };
@@ -122,6 +161,7 @@ export class Store {
     if (!b) return;
     const { isbn: rawIsbn, ...rest } = patch;
     Object.assign(b, rest);
+    b.updatedAt = Date.now();
     if ('isbn' in patch) {
       const n = rawIsbn ? normalizeIsbn(rawIsbn) : null;
       if (!n) delete b.isbn;
@@ -134,7 +174,10 @@ export class Store {
   remove(id: string): void {
     const n = this.list.length;
     this.list = this.list.filter(b => b.id !== id);
-    if (this.list.length !== n) this.commit();
+    if (this.list.length !== n) {
+      this.tombs[id] = Date.now();
+      this.commit();
+    }
   }
 
   setStatus(id: string, s: BookStatus): void {
@@ -147,6 +190,7 @@ export class Store {
 
   private apply(b: Book, s: BookStatus): void {
     b.status = s;
+    b.updatedAt = Date.now();
     if (s === 'finished') b.finishedAt = Date.now();
     else delete b.finishedAt;
   }
@@ -185,7 +229,7 @@ export class Store {
     let added = 0;
     let reading = this.list.some(b => b.status === 'reading');
     for (const b of d.books as Book[]) {
-      const copy = { ...b };
+      const copy = fillUpdatedAt({ ...b });
       const n = copy.isbn ? normalizeIsbn(copy.isbn) : null;
       if (n) copy.isbn = n; else delete copy.isbn;
       if (ids.has(copy.id) || (copy.isbn && isbns.has(copy.isbn))) continue;

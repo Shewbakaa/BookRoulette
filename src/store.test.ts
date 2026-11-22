@@ -193,3 +193,74 @@ describe('Store', () => {
     expect(store.books()).toHaveLength(0);
   });
 });
+
+describe('Store change times and tombstones', () => {
+  it('update and setStatus bump updatedAt', async () => {
+    const { vi } = await import('vitest');
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1000);
+      const { store } = mk();
+      const b = added(store, inp('Dune'));
+      expect(store.books()[0].updatedAt).toBe(1000);
+      vi.setSystemTime(2000);
+      store.update(b.id, { title: 'Dune 2' });
+      expect(store.books()[0].updatedAt).toBe(2000);
+      vi.setSystemTime(3000);
+      store.setStatus(b.id, 'finished');
+      expect(store.books()[0].updatedAt).toBe(3000);
+    } finally { vi.useRealTimers(); }
+  });
+  it('remove writes a tombstone that survives reload', () => {
+    const { s, store } = mk();
+    const b = added(store, inp('Dune'));
+    store.remove(b.id);
+    expect(store.snapshot().tombstones[b.id]).toBeGreaterThan(0);
+    const again = new Store(s);
+    expect(again.books()).toEqual([]);
+    expect(again.snapshot().tombstones[b.id]).toBeGreaterThan(0);
+  });
+  it('corrupt tombstones value loads as empty', () => {
+    const s = new FakeStorage();
+    s.setItem('bookroulette.tombstones.v1', '{nope');
+    expect(new Store(s).snapshot().tombstones).toEqual({});
+  });
+  it('fills updatedAt on load from finishedAt ?? addedAt', () => {
+    const s = new FakeStorage();
+    const base = { title: 'T', author: 'A', genre: 'G', color: '#000', status: 'unread' };
+    s.setItem('bookroulette.v1', JSON.stringify([
+      { ...base, id: 'a', addedAt: 5 },
+      { ...base, id: 'b', addedAt: 5, status: 'finished', finishedAt: 9 },
+      { ...base, id: 'c', addedAt: 5, updatedAt: 'x' },
+    ]));
+    const bs = new Store(s).books();
+    expect(bs.map(b => [b.id, b.updatedAt])).toEqual([['a', 5], ['b', 9]]);
+  });
+  it('importJson sets updatedAt when missing', () => {
+    const { store } = mk();
+    const book = { id: 'z', title: 'T', author: 'A', genre: 'G', color: '#000', status: 'unread', addedAt: 7 };
+    const r = store.importJson(JSON.stringify({ app: 'bookroulette', version: 1, books: [book] }));
+    expect(r.ok).toBe(true);
+    expect(store.books()[0].updatedAt).toBe(7);
+  });
+  it('replaceFromSync notifies remote and returns false when identical', () => {
+    const { store } = mk();
+    added(store, inp('Dune'));
+    const origins: string[] = [];
+    store.subscribe(o => { origins.push(o); });
+    expect(store.replaceFromSync(store.snapshot())).toBe(false);
+    expect(origins).toEqual([]);
+    const lib = store.snapshot();
+    lib.books[0].title = 'Changed';
+    expect(store.replaceFromSync(lib)).toBe(true);
+    expect(origins).toEqual(['remote']);
+    expect(store.books()[0].title).toBe('Changed');
+  });
+  it('local changes notify with local', () => {
+    const { store } = mk();
+    const origins: string[] = [];
+    store.subscribe(o => { origins.push(o); });
+    added(store, inp('Dune'));
+    expect(origins).toEqual(['local']);
+  });
+});

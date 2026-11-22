@@ -13,7 +13,7 @@ function mulberry32(a: number) {
 
 const mk = (i: number, over: Partial<Book> = {}): Book => ({
   id: `b${i}`, title: `T${i}`, author: 'A', genre: 'Fiction', color: '#fff',
-  status: 'unread', addedAt: 1000 - i, ...over,
+  status: 'unread', addedAt: 1000 - i, updatedAt: 1000 - i, ...over,
 });
 const mod = (x: number) => ((x % 360) + 360) % 360;
 

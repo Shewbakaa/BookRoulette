@@ -3,7 +3,7 @@ import type { Book } from './types';
 import { backupFilename, finishedNewestFirst, groupUnread } from './listLogic';
 
 const mk = (o: Partial<Book> & { id: string }): Book => ({
-  title: 'T', author: 'A', genre: 'Fiction', color: '#fff', status: 'unread', addedAt: 0, ...o,
+  title: 'T', author: 'A', genre: 'Fiction', color: '#fff', status: 'unread', addedAt: 0, updatedAt: 0, ...o,
 });
 
 describe('groupUnread', () => {

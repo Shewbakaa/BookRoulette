@@ -16,7 +16,7 @@ const fx = await import('./fx');
 
 const book: Book = {
   id: 'b1', title: '<img src=x onerror=alert(1)>', author: 'Auth', genre: 'Fantasy',
-  color: '#335577', status: 'unread', addedAt: 1,
+  color: '#335577', status: 'unread', addedAt: 1, updatedAt: 1,
 };
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const btn = (label: string) =>
