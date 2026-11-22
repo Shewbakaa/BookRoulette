@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { makeDecodeHandler, classifyCameraError, cameraErrorMessage, CameraError, startScanner } from './scanner';
+import { makeDecodeHandler, classifyCameraError, cameraErrorMessage, CameraError, startScanner, scanVideoConstraints, readPhotoIsbn } from './scanner';
 
 describe('makeDecodeHandler', () => {
   it('ignores non-ISBN barcodes and fires once for the first ISBN', () => {
@@ -34,5 +34,38 @@ describe('camera errors', () => {
   it('startScanner rejects (not throws synchronously) when the camera API is missing', async () => {
     // jsdom has no navigator.mediaDevices
     await expect(startScanner(document.createElement('div'), () => {})).rejects.toBeInstanceOf(CameraError);
+  });
+});
+
+describe('camera settings', () => {
+  it('asks for the back camera at high resolution so small barcodes have enough pixels', () => {
+    const v = scanVideoConstraints();
+    expect(v.facingMode).toEqual({ ideal: 'environment' });
+    expect(v.width).toEqual({ ideal: 1920 });
+    expect(v.height).toEqual({ ideal: 1080 });
+  });
+});
+
+describe('readPhotoIsbn', () => {
+  const photo = new File(['x'], 'barcode.jpg', { type: 'image/jpeg' });
+
+  it('returns the first ISBN found across decode passes', async () => {
+    const decode = vi.fn()
+      .mockResolvedValueOnce(null) // downscaled, upright: nothing
+      .mockResolvedValueOnce('978-0-441-17271-9'); // rotated 90°
+    expect(await readPhotoIsbn(photo, decode)).toBe('9780441172719');
+    expect(decode).toHaveBeenCalledTimes(2);
+    expect(decode.mock.calls[1][1]).toMatchObject({ rotate: 90 });
+  });
+
+  it('ignores price/UPC codes and gives null when no ISBN is readable', async () => {
+    const decode = vi.fn().mockResolvedValue('036000291452');
+    expect(await readPhotoIsbn(photo, decode)).toBeNull();
+    expect(decode.mock.calls.length).toBeGreaterThanOrEqual(3); // tried every pass
+  });
+
+  it('never throws when decoding fails', async () => {
+    const decode = vi.fn().mockRejectedValue(new Error('bad image'));
+    expect(await readPhotoIsbn(photo, decode)).toBeNull();
   });
 });

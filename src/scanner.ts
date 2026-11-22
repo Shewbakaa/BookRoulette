@@ -50,17 +50,17 @@ export function makeDecodeHandler(onIsbn: (isbn: string) => void): (text: string
 let seq = 0;
 
 /**
- * Starts the back camera inside `el` and calls `onIsbn` once with a normalized ISBN-13.
- * The camera is released automatically after a valid ISBN; the returned stop fn is idempotent
- * and always releases it. Rejects with a CameraError when the camera can't be used.
+ * Back camera at high resolution. iPhone lenses can't focus on a barcode held close, so the
+ * book is held further back; the extra pixels keep a small barcode readable from there.
  */
-export async function startScanner(el: HTMLElement, onIsbn: (isbn: string) => void): Promise<() => Promise<void>> {
-  if (typeof window !== 'undefined' && window.isSecureContext === false) throw new CameraError('insecure');
-  if (!navigator.mediaDevices?.getUserMedia) throw new CameraError('insecure', 'mediaDevices unavailable');
+export function scanVideoConstraints(): MediaTrackConstraints {
+  return { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+}
 
+/** Book barcodes only (ISBNs are EAN-13; some books carry UPC-A/EAN-8 as well). */
+async function barcodeReader(hostId: string) {
   const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
-  if (!el.id) el.id = `scan-${++seq}`;
-  const qr = new Html5Qrcode(el.id, {
+  return new Html5Qrcode(hostId, {
     verbose: false,
     formatsToSupport: [
       Html5QrcodeSupportedFormats.EAN_13,
@@ -69,6 +69,19 @@ export async function startScanner(el: HTMLElement, onIsbn: (isbn: string) => vo
     ],
     useBarCodeDetectorIfSupported: false, // ZXing everywhere (no native BarcodeDetector).
   });
+}
+
+/**
+ * Starts the back camera inside `el` and calls `onIsbn` once with a normalized ISBN-13.
+ * The camera is released automatically after a valid ISBN; the returned stop fn is idempotent
+ * and always releases it. Rejects with a CameraError when the camera can't be used.
+ */
+export async function startScanner(el: HTMLElement, onIsbn: (isbn: string) => void): Promise<() => Promise<void>> {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) throw new CameraError('insecure');
+  if (!navigator.mediaDevices?.getUserMedia) throw new CameraError('insecure', 'mediaDevices unavailable');
+
+  if (!el.id) el.id = `scan-${++seq}`;
+  const qr = await barcodeReader(el.id);
 
   let stopping: Promise<void> | null = null;
   const stop = (): Promise<void> => {
@@ -89,7 +102,8 @@ export async function startScanner(el: HTMLElement, onIsbn: (isbn: string) => vo
     await qr.start(
       { facingMode: 'environment' },
       {
-        fps: 12,
+        fps: 10,
+        videoConstraints: scanVideoConstraints(), // overrides the facingMode argument above
         // Wide, short box: barcodes are horizontal strips.
         qrbox: (w: number, h: number) => ({
           width: Math.max(50, Math.floor(w * 0.86)),
@@ -104,4 +118,67 @@ export async function startScanner(el: HTMLElement, onIsbn: (isbn: string) => vo
     throw classifyCameraError(err);
   }
   return stop;
+}
+
+/** One attempt at reading a photo: downscale to `maxW` (Infinity = as taken) and/or turn it. */
+export interface DecodePass { maxW: number; rotate: 0 | 90 }
+
+/** Fast first, then a sideways barcode, then full resolution for tiny barcodes. */
+const PHOTO_PASSES: DecodePass[] = [
+  { maxW: 2000, rotate: 0 },
+  { maxW: 2000, rotate: 90 },
+  { maxW: Infinity, rotate: 0 },
+];
+
+/**
+ * Reads an ISBN barcode from a photo taken with the iPhone Camera (which can focus close up).
+ * Tries each pass until one yields an ISBN; price/UPC codes are skipped. Never throws.
+ */
+export async function readPhotoIsbn(
+  file: File,
+  decode: (file: File, pass: DecodePass) => Promise<string | null> = decodePhoto,
+): Promise<string | null> {
+  for (const pass of PHOTO_PASSES) {
+    try {
+      const isbn = normalizeIsbn((await decode(file, pass)) ?? '');
+      if (isbn) return isbn;
+    } catch { /* try the next pass */ }
+  }
+  return null;
+}
+
+/** Redraws the photo smaller and/or rotated; returns it untouched for a full-size upright pass. */
+async function preparePhoto(file: File, { maxW, rotate }: DecodePass): Promise<File> {
+  if (maxW === Infinity && rotate === 0) return file;
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, maxW / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * scale);
+  const h = Math.round(bmp.height * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = rotate ? h : w;
+  canvas.height = rotate ? w : h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return file;
+  if (rotate) {
+    ctx.translate(h, 0);
+    ctx.rotate(Math.PI / 2);
+  }
+  ctx.drawImage(bmp, 0, 0, w, h);
+  bmp.close?.();
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.92));
+  return blob ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file;
+}
+
+async function decodePhoto(file: File, pass: DecodePass): Promise<string | null> {
+  const img = await preparePhoto(file, pass);
+  const host = document.createElement('div');
+  host.id = `scan-photo-${++seq}`;
+  host.hidden = true;
+  document.body.append(host);
+  try {
+    const qr = await barcodeReader(host.id);
+    try { return await qr.scanFile(img, false); } catch { return null; } finally { try { qr.clear(); } catch { /* ignore */ } }
+  } finally {
+    host.remove();
+  }
 }

@@ -95,7 +95,7 @@ They chose direction **C · Reading Lamp** from the mockups (`.superpowers/brain
 ## Settled during review (my calls)
 
 - **Visual source of truth:** `docs/mockups/reading-lamp.html` (main / celebration / menu sheet) is binding for spacing, type sizes, Spin shading, sheet rows, cover shadows. Extract values from it; where the doc and mockup disagree, the mockup wins.
-- **Scan screen:** camera viewfinder with four thin brass corner brackets (no glowing frame), muted hint "Point at the barcode on the back", a slow 1px brass scan line. **Looking up:** a muted cover-shaped placeholder with a slow opacity breathe + "Looking it up…" in italic serif — no spinner. **Duplicate:** serif "Already on your shelf" + the book's mini card.
+- **Scan screen:** camera viewfinder with four thin brass corner brackets (no glowing frame), muted hint "Hold about a hand’s length from the barcode", a "Take a photo of the barcode" button, a slow 1px brass scan line. **Looking up:** a muted cover-shaped placeholder with a slow opacity breathe + "Looking it up…" in italic serif — no spinner. **Duplicate:** serif "Already on your shelf" + the book's mini card.
 - **Spin timing:** normal spin stays ~5s total; reduced motion ≤1.2s. Final angle always comes from `spinTargetAngle`; the wind-back (≈-8° over ~180ms) is a prelude before the main move. Builder may move the ring to Motion; `ringMath` tests stay valid.
 - **Tick nudge:** carousel already reads the live angle per frame for the tick sound — reuse it to flick the pointer icon on its pivot.
 - **Tests:** keep existing DOM structure / class names that tests rely on and restyle in place; update tests that assert confetti to assert sparks instead.

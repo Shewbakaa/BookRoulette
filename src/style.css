@@ -822,6 +822,9 @@ button { font: inherit; color: inherit; }
   color: var(--muted);
 }
 .add-manual { display: block; margin: 0 auto; }
+.add-photo { display: block; width: fit-content; margin: 0 auto 18px; position: relative; cursor: pointer; }
+.add-photo-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.add-photo:focus-within { outline: 1px solid var(--brass); outline-offset: 2px; }
 .add-rescan { display: block; margin: 6px auto 0; }
 
 /* search: ISBN, title or author */

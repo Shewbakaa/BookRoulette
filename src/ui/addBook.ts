@@ -2,7 +2,7 @@ import type { Book, BookInput } from '../types';
 import { colorFor, store } from '../store';
 import { lookupIsbn, searchBooks } from '../lookup';
 import { MSG, classifyQuery, resolveScan } from '../addFlow';
-import { cameraErrorMessage, startScanner } from '../scanner';
+import { cameraErrorMessage, readPhotoIsbn, startScanner } from '../scanner';
 import { bookCard, miniCover } from './bookCard';
 import { bookForm } from './bookForm';
 import { openSheet, type Sheet } from './drawer';
@@ -252,6 +252,41 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
     list.append(...found.map(resultRow));
   };
 
+  /**
+   * Opens the iPhone Camera app, which can focus close up (the live camera in Safari can't),
+   * then reads the barcode from the photo.
+   */
+  const photoButton = (label = 'Take a photo of the barcode'): HTMLLabelElement => {
+    const lab = el('label', 'btn btn-secondary add-photo', label);
+    const input = el('input', 'add-photo-input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.setAttribute('capture', 'environment');
+    lab.append(input);
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (file) void readPhoto(file);
+    });
+    return lab;
+  };
+
+  const readPhoto = async (file: File): Promise<void> => {
+    sheet.setTitle(MSG.manual);
+    const status = el('p', 'add-searching', 'Reading the barcode…');
+    status.setAttribute('role', 'status');
+    const my = swap(status); // also releases the live camera
+    const isbn = await readPhotoIsbn(file);
+    if (my !== token || sheet.closed) return;
+    if (isbn) { void handle(isbn); return; }
+    swap(
+      el('p', 'add-note add-note-warn', 'Couldn’t read a barcode in that photo. Fill the frame with the barcode and keep it sharp, or search below.'),
+      photoButton('Try another photo'),
+      searchBox(),
+      manualButton({}),
+    );
+  };
+
   const showScan = (): void => {
     sheet.setTitle('Scan a book');
     const cam = el('div', 'scan-cam');
@@ -264,9 +299,9 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
     frame.append(line);
     const starting = el('div', 'scan-starting', 'Starting camera…');
     cam.append(viewport, frame, starting);
-    const hint = el('p', 'add-hint', 'Point at the barcode on the back');
+    const hint = el('p', 'add-hint', 'Hold about a hand’s length from the barcode');
     const or = el('p', 'add-or', 'Won’t scan? Search instead');
-    const my = swap(cam, hint, or, searchBox(), manualButton({}, 'Add it manually'));
+    const my = swap(cam, hint, photoButton(), or, searchBox(), manualButton({}, 'Add it manually'));
 
     startScanner(viewport, (isbn) => { void handle(isbn); })
       .then((stop) => {
