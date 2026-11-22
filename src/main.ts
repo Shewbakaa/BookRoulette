@@ -20,6 +20,8 @@ import { openLibrary } from './ui/library';
 import { openFinished } from './ui/finished';
 import { openBackup, importBackup } from './ui/backup';
 import { toast } from './ui/toast';
+import { firebaseConfig } from './firebaseConfig';
+import { accountDetail, initSync, onAccountChange, openAccount } from './ui/account';
 
 export { onSpinLanded, spinAgain } from './app';
 
@@ -164,11 +166,12 @@ renderReadingBanner(readingSlot, store.current());
 
 // Menu drawer.
 const countOf = (status: Book['status']): number => store.books().filter((b) => b.status === status).length;
-createDrawer([
+const drawer = createDrawer([
   { label: 'Add a book', detail: 'Scan \u2197\uFE0E', action: true, open: () => { openAddBook(); } },
   { label: 'Library', detail: () => `${countOf('unread')} unread`, open: () => openLibrary() },
   { label: 'Finished', detail: () => `${countOf('finished')} read`, open: () => openFinished() },
   { label: 'Backup', detail: 'Export · Import', open: () => openBackup() },
+  ...(firebaseConfig ? [{ label: 'Account', detail: accountDetail, open: () => openAccount() }] : []),
   {
     label: 'Sound',
     detail: () => (sound.muted ? 'Off' : 'On'),
@@ -179,6 +182,12 @@ createDrawer([
     },
   },
 ]);
+
+// Account & sync: hidden while no Firebase config is set. Resumes a previous session only.
+if (firebaseConfig) {
+  onAccountChange(() => drawer.refresh());
+  initSync();
+}
 
 if (import.meta.env.DEV) {
   (window as unknown as { __testIsbn: (isbn: string) => void; __import: (t: string) => void }).__import = importBackup;

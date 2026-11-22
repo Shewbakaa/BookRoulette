@@ -1157,3 +1157,48 @@ button { font: inherit; color: inherit; }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- account & sync ---------- */
+.sheet-account .sheet-body { gap: 0; }
+.acct-view.swap-in { animation: view-in 0.3s ease-out; }
+.acct-view .btn-big { width: 100%; }
+.acct-pitch { margin-bottom: 18px; }
+.acct-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0 6px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.acct-or::before, .acct-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.acct-form { display: flex; flex-direction: column; gap: 12px; }
+.acct-btns { padding-bottom: 0; }
+.acct-forgot { display: block; margin: 8px auto 0; }
+.acct-email {
+  margin: 4px 0 2px;
+  font-family: var(--serif);
+  font-size: 24px;
+  line-height: 1.15;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.acct-status { margin: 0 0 20px; font-size: 13px; color: var(--muted); }
+.acct-reauth { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+.acct-reauth[hidden] { display: none; }
+.acct-quiet { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.acct-delete { color: var(--warn); }
+.acct-privacy {
+  margin: 22px 0 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dim);
+}
+@media (prefers-reduced-motion: reduce) {
+  .acct-view.swap-in { animation-duration: 0.01ms !important; }
+}

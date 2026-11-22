@@ -130,6 +130,8 @@ export interface Drawer {
   open(): void;
   close(): Promise<void>;
   readonly isOpen: boolean;
+  /** Re-reads every row's label and detail while the menu is open (for live details). */
+  refresh(): void;
 }
 
 const val = (v: string | (() => string)): string => (typeof v === 'function' ? v() : v);
@@ -147,25 +149,31 @@ export function createDrawer(items: DrawerItem[]): Drawer {
   document.body.append(btn);
 
   let sheet: Sheet | null = null;
+  let rows: { it: DrawerItem; lb: HTMLElement; dt: HTMLElement }[] = [];
+  const paint = (r: { it: DrawerItem; lb: HTMLElement; dt: HTMLElement }): void => {
+    r.lb.textContent = val(r.it.label);
+    r.dt.textContent = r.it.detail ? val(r.it.detail) : '';
+  };
 
   const renderList = (list: HTMLElement): void => {
     list.replaceChildren();
+    rows = [];
     for (const it of items) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'drawer-item';
       const lb = document.createElement('span');
       lb.className = 'di-label';
-      lb.textContent = val(it.label);
       const dt = document.createElement('span');
       dt.className = `di-detail${it.action ? ' di-action' : ''}`;
-      dt.textContent = it.detail ? val(it.detail) : '';
+      const row = { it, lb, dt };
+      rows.push(row);
+      paint(row);
       b.append(lb, dt);
       b.addEventListener('click', () => {
         if (it.stay) {
           it.open();
-          lb.textContent = val(it.label);
-          dt.textContent = it.detail ? val(it.detail) : '';
+          paint(row);
           return;
         }
         void api.close();
@@ -197,6 +205,9 @@ export function createDrawer(items: DrawerItem[]): Drawer {
     },
     close() {
       return sheet ? sheet.close() : Promise.resolve();
+    },
+    refresh() {
+      if (api.isOpen) rows.forEach(paint);
     },
   };
 

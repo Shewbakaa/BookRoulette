@@ -1,0 +1,477 @@
+// Account & sync UI. Firebase lives in ../sync/cloud, which is only ever loaded with a dynamic
+// import (when Account is opened, or on startup for someone who was signed in before), so the
+// main bundle stays Firebase-free.
+import type { Cloud, CloudUser } from '../sync/cloud';
+import { SyncEngine, type SyncStatus } from '../sync/engine';
+import { firebaseConfig } from '../firebaseConfig';
+import { store } from '../store';
+import { openSheet, type Sheet } from './drawer';
+import { pressSpring } from './fx';
+import { askConfirm } from './prompt';
+import { toast } from './toast';
+
+const FLAG = 'bookroulette.signedIn';
+
+export const ACCOUNT_COPY = {
+  pitch: 'Sign in to keep your books safe and the same on all your devices.',
+  privacy: "Signing in stores your email and your book list in BookRoulette's database so they can sync. Only you can read your books. Nothing else is collected, and you can delete it all here at any time.",
+  popupHint: 'Google sign-in can be blocked in the Home Screen app. Use email and password, or sign in once in Safari.',
+  signedIn: 'Signed in. Syncing your books',
+  signOutConfirm: 'Sign out? Your books stay on this device.',
+  deleteConfirm: "Delete your account and synced books? Books on this device stay. This can't be undone.",
+  deleteOffline: "You're offline. Connect to delete your account.",
+  reauth: 'Enter your password to confirm',
+  googleReauth: "Google didn't confirm it's you. Tap Delete my account and data to try again.",
+  deletedElsewhere: 'Your synced library was deleted. Your books stay on this device.',
+  deleted: 'Account deleted. Your books stay on this device.',
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Session state (module-level: one account per app)                   */
+/* ------------------------------------------------------------------ */
+
+let cloud: Cloud | null = null;
+let errorText: (err: unknown) => string = () => 'Something went wrong. Please try again.';
+let loading: Promise<Cloud | null> | null = null;
+let loadFailed = false;
+let user: CloudUser | null = null;
+let engine: SyncEngine | null = null;
+let engineOff: (() => void) | null = null;
+let status: SyncStatus = 'idle';
+const listeners = new Set<() => void>();
+
+const notify = (): void => { listeners.forEach((fn) => { try { fn(); } catch { /* ignore */ } }); };
+
+/** Subscribe to account/sync changes (for the menu row detail). Returns an unsubscribe. */
+export function onAccountChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+
+const flagged = (): boolean => {
+  try { return localStorage.getItem(FLAG) === '1'; } catch { return false; }
+};
+const setFlag = (on: boolean): void => {
+  try {
+    if (on) localStorage.setItem(FLAG, '1');
+    else localStorage.removeItem(FLAG);
+  } catch { /* storage unavailable: the session just won't auto-resume */ }
+};
+
+function stopEngine(): void {
+  engineOff?.();
+  engineOff = null;
+  engine?.stop();
+  engine = null;
+  status = 'idle';
+}
+
+function startEngine(u: CloudUser): void {
+  if (!cloud) return;
+  stopEngine();
+  const e = new SyncEngine(store, cloud.remoteFor(u.uid));
+  engine = e;
+  engineOff = e.onStatus((s) => {
+    if (engine !== e) return;
+    status = s;
+    if (s === 'deleted') void onRemoteDeleted();
+    notify();
+  });
+  e.start();
+  status = e.status();
+}
+
+/** The cloud doc vanished (deleted on another device): sign out here, keep the books. */
+async function onRemoteDeleted(): Promise<void> {
+  stopEngine();
+  setFlag(false);
+  user = null;
+  notify();
+  toast(ACCOUNT_COPY.deletedElsewhere, 'info', 5000);
+  try { await cloud?.signOut(); } catch { /* already effectively signed out here */ }
+}
+
+function onUser(u: CloudUser | null): void {
+  if (!u) {
+    // Signed out (here, elsewhere, or the account's token was revoked).
+    stopEngine();
+    user = null;
+    setFlag(false);
+    notify();
+    return;
+  }
+  const same = user?.uid === u.uid && engine;
+  user = u;
+  setFlag(true);
+  if (!same) startEngine(u);
+  notify();
+}
+
+/** Loads Firebase once (dynamic import) and starts listening for the signed-in user. */
+function ensureCloud(): Promise<Cloud | null> {
+  if (cloud) return Promise.resolve(cloud);
+  if (!loading) {
+    loading = import('../sync/cloud')
+      .then(async (mod) => {
+        errorText = mod.authErrorMessage;
+        const c = await mod.loadCloud();
+        if (c && !cloud) {
+          cloud = c;
+          loadFailed = false;
+          c.onUser(onUser);
+        }
+        return c;
+      })
+      .catch((e: unknown) => {
+        loading = null; // allow a retry (for example once back online)
+        loadFailed = true;
+        notify();
+        throw e;
+      });
+  }
+  return loading;
+}
+
+/**
+ * Called once from main.ts. Resumes the sync session for someone who was signed in before;
+ * does nothing (and loads nothing) otherwise. Never throws or blocks startup.
+ */
+export function initSync(): void {
+  if (!firebaseConfig || !flagged()) return;
+  const resume = (): void => { void ensureCloud().catch(() => {}); };
+  resume();
+  window.addEventListener('online', () => { if (!cloud && flagged()) resume(); });
+}
+
+/** Detail for the menu's Account row. */
+export function accountDetail(): string {
+  if (!user) return flagged() && loadFailed ? 'Offline' : 'Sign in to sync';
+  switch (status) {
+    case 'syncing': return 'Syncing…';
+    case 'offline': return 'Offline';
+    case 'error': return 'Sync error';
+    default: return user.email ?? 'Signed in';
+  }
+}
+
+function statusLine(s: SyncStatus): string {
+  switch (s) {
+    case 'synced': return 'Synced just now';
+    case 'offline': return "Offline. Changes will sync when you're back online.";
+    case 'error': return "Couldn't sync. Tap Sync now to retry.";
+    default: return 'Syncing…';
+  }
+}
+
+const standalone = (): boolean => {
+  try {
+    return window.matchMedia?.('(display-mode: standalone)').matches
+      || (navigator as unknown as { standalone?: boolean }).standalone === true;
+  } catch { return false; }
+};
+
+/* ------------------------------------------------------------------ */
+/* Sheet                                                               */
+/* ------------------------------------------------------------------ */
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] => {
+  const n = document.createElement(tag);
+  n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+
+const btn = (cls: string, text: string): HTMLButtonElement => {
+  const b = el('button', `btn ${cls}`, text);
+  b.type = 'button';
+  if (cls.includes('btn-primary')) {
+    b.classList.add('springy');
+    pressSpring(b);
+  }
+  return b;
+};
+
+function field(label: string, input: HTMLInputElement): HTMLLabelElement {
+  const l = el('label', 'bf-field acct-field');
+  l.append(el('span', 'bf-label', label), input);
+  return l;
+}
+
+function textInput(type: 'email' | 'password', name: string, autocomplete: string): HTMLInputElement {
+  const i = el('input', 'bf-input');
+  i.type = type;
+  i.name = name;
+  i.autocomplete = autocomplete as AutoFill;
+  i.spellcheck = false;
+  i.autocapitalize = 'off';
+  return i;
+}
+
+let openOne: Sheet | null = null;
+
+/** Opens the Account sheet (signed-out form or signed-in status). */
+export function openAccount(): void {
+  if (openOne && !openOne.closed) return;
+  let deletePending = false; // delete started, waiting for a fresh sign-in; sync is paused
+  let mode: 'in' | 'out' | null = null;
+  let statusEl: HTMLElement | null = null;
+  let emailEl: HTMLElement | null = null;
+
+  const sheet = openSheet({
+    title: 'Account',
+    className: 'sheet-list sheet-account',
+    onClose: () => {
+      off();
+      if (openOne === sheet) openOne = null;
+      // Delete was abandoned half way: the person is still signed in, so resume syncing.
+      if (deletePending && user && !engine) startEngine(user);
+    },
+  });
+  openOne = sheet;
+  const view = el('div', 'acct-view');
+  const privacy = el('p', 'acct-privacy', ACCOUNT_COPY.privacy);
+  sheet.body.append(view, privacy);
+
+  // Preload Firebase now, so the Google button can open its popup straight from the tap.
+  void ensureCloud().catch(() => {});
+
+  /* ---------- signed out ---------- */
+  const renderOut = (): void => {
+    const pitch = el('p', 'backup-note acct-pitch', ACCOUNT_COPY.pitch);
+    const err = el('p', 'bf-err acct-err');
+    err.setAttribute('role', 'alert');
+    const google = btn('btn-primary btn-big acct-google', 'Continue with Google');
+    const divider = el('div', 'acct-or', 'or use email');
+    const email = textInput('email', 'email', 'username');
+    email.inputMode = 'email';
+    email.placeholder = 'you@example.com';
+    const pass = textInput('password', 'password', 'current-password');
+    const signIn = btn('btn-secondary btn-big acct-signin', 'Sign in');
+    const create = btn('btn-secondary btn-big acct-create', 'Create account');
+    const forgot = btn('btn-tertiary acct-forgot', 'Forgot password?');
+    const form = el('form', 'acct-form');
+    form.noValidate = true;
+    form.append(field('Email', email), field('Password', pass));
+    const btns = el('div', 'backup-btns acct-btns');
+    btns.append(signIn, create);
+    const all = [google, signIn, create, forgot];
+
+    const busy = (on: boolean): void => { all.forEach((b) => { b.disabled = on; }); };
+    const showErr = (msg: string): void => { err.textContent = msg; };
+
+    const done = (): void => {
+      setFlag(true);
+      toast(ACCOUNT_COPY.signedIn, 'ok');
+    };
+
+    google.addEventListener('click', () => {
+      showErr('');
+      busy(true);
+      // Call signInGoogle synchronously when Firebase is ready: Safari only allows popups from a tap.
+      const run = cloud ? cloud.signInGoogle() : ensureCloud().then((c) => {
+        if (!c) throw new Error('no-cloud');
+        return c.signInGoogle();
+      });
+      run.then(done, (e: unknown) => {
+        const msg = errorText(e);
+        showErr(standalone() ? `${msg} ${ACCOUNT_COPY.popupHint}` : msg);
+      }).finally(() => busy(false));
+    });
+
+    const emailAttempt = (kind: 'in' | 'up'): void => {
+      const addr = email.value.trim();
+      const pw = pass.value;
+      pass.value = ''; // never keep the password around
+      if (!addr || !pw) {
+        showErr('Enter your email and password.');
+        return;
+      }
+      showErr('');
+      busy(true);
+      ensureCloud()
+        .then((c) => {
+          if (!c) throw new Error('no-cloud');
+          return kind === 'in' ? c.signInEmail(addr, pw) : c.signUpEmail(addr, pw);
+        })
+        .then(done, (e: unknown) => showErr(errorText(e)))
+        .finally(() => busy(false));
+    };
+    signIn.addEventListener('click', () => emailAttempt('in'));
+    create.addEventListener('click', () => emailAttempt('up'));
+    form.addEventListener('submit', (e) => { e.preventDefault(); emailAttempt('in'); });
+
+    forgot.addEventListener('click', () => {
+      const addr = email.value.trim();
+      if (!addr) {
+        showErr('Enter your email first, then tap Forgot password?');
+        email.focus({ preventScroll: true });
+        return;
+      }
+      showErr('');
+      busy(true);
+      ensureCloud()
+        .then((c) => {
+          if (!c) throw new Error('no-cloud');
+          return c.resetPassword(addr);
+        })
+        .then(() => toast('Check your email', 'ok'), (e: unknown) => showErr(errorText(e)))
+        .finally(() => busy(false));
+    });
+
+    view.replaceChildren(pitch, google, divider, form, err, btns, forgot);
+  };
+
+  /* ---------- signed in ---------- */
+  const renderIn = (u: CloudUser): void => {
+    emailEl = el('p', 'acct-email', u.email ?? 'Signed in');
+    statusEl = el('p', 'acct-status', statusLine(status));
+    statusEl.setAttribute('aria-live', 'polite');
+    const err = el('p', 'bf-err acct-err');
+    err.setAttribute('role', 'alert');
+    const syncNow = btn('btn-secondary btn-big acct-sync', 'Sync now');
+    const signOut = btn('btn-tertiary acct-signout', 'Sign out');
+    const del = btn('btn-tertiary acct-delete', 'Delete my account and data');
+    const reauth = el('div', 'acct-reauth');
+    reauth.hidden = true;
+    const btns = el('div', 'backup-btns acct-btns');
+    btns.append(syncNow);
+    const quiet = el('div', 'acct-quiet');
+    quiet.append(signOut, del);
+    const all = [syncNow, signOut, del];
+    const busy = (on: boolean): void => { all.forEach((b) => { b.disabled = on; }); };
+    const showErr = (msg: string): void => { err.textContent = msg; };
+
+    syncNow.addEventListener('click', () => {
+      showErr('');
+      if (!user) return;
+      if (!engine || status === 'error') {
+        startEngine(user); // a failed listener can't recover: restart it
+        notify();
+        return;
+      }
+      void engine.syncNow();
+    });
+
+    signOut.addEventListener('click', () => {
+      void askConfirm({ message: [ACCOUNT_COPY.signOutConfirm], ok: 'Sign out', cancel: 'Cancel' }).then(async (ok) => {
+        if (!ok || !cloud) return;
+        busy(true);
+        stopEngine(); // first, so no pending write recreates the cloud copy
+        try {
+          await cloud.signOut();
+          user = null;
+          setFlag(false);
+          notify();
+          toast('Signed out', 'info');
+        } catch (e) {
+          showErr(errorText(e));
+          if (user) startEngine(user);
+          notify();
+        } finally {
+          busy(false);
+        }
+      });
+    });
+
+    const finishDelete = (): void => {
+      deletePending = false;
+      user = null;
+      setFlag(false);
+      notify();
+      toast(ACCOUNT_COPY.deleted, 'info', 4000);
+    };
+
+    const tryDelete = async (password?: string): Promise<void> => {
+      if (!cloud) return;
+      if (navigator.onLine === false) {
+        showErr(ACCOUNT_COPY.deleteOffline);
+        return;
+      }
+      showErr('');
+      busy(true);
+      stopEngine(); // first, so a pending write can't recreate users/{uid}
+      deletePending = true;
+      try {
+        const r = await cloud.deleteAccount(password ? { password } : {});
+        if (r === 'ok') {
+          finishDelete();
+          return;
+        }
+        if (u.provider === 'password') showReauth();
+        else showErr(ACCOUNT_COPY.googleReauth);
+      } catch (e) {
+        showErr(errorText(e));
+      } finally {
+        busy(false);
+      }
+    };
+
+    const showReauth = (): void => {
+      const pass = textInput('password', 'password', 'current-password');
+      const go = btn('btn-primary btn-big acct-reauth-go', 'Delete');
+      const run = (): void => {
+        const pw = pass.value;
+        pass.value = '';
+        if (!pw) {
+          showErr(ACCOUNT_COPY.reauth);
+          return;
+        }
+        void tryDelete(pw);
+      };
+      go.addEventListener('click', run);
+      pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+      reauth.replaceChildren(field(ACCOUNT_COPY.reauth, pass), go);
+      reauth.hidden = false;
+      all.push(go);
+      pass.focus({ preventScroll: true });
+    };
+
+    del.addEventListener('click', () => {
+      if (navigator.onLine === false) {
+        showErr(ACCOUNT_COPY.deleteOffline);
+        return;
+      }
+      void askConfirm({ message: [ACCOUNT_COPY.deleteConfirm], ok: 'Delete', cancel: 'Cancel' }).then((ok) => {
+        if (ok) void tryDelete();
+      });
+    });
+
+    view.replaceChildren(emailEl, statusEl, btns, err, reauth, quiet);
+  };
+
+  const render = (): void => {
+    const next = user ? 'in' : 'out';
+    if (next === mode) {
+      // Same view: only refresh the live bits, so typed text survives status changes.
+      if (user && statusEl && emailEl) {
+        statusEl.textContent = statusLine(status);
+        emailEl.textContent = user.email ?? 'Signed in';
+      }
+      return;
+    }
+    mode = next;
+    statusEl = emailEl = null;
+    if (user) {
+      renderIn(user);
+    } else {
+      deletePending = false;
+      renderOut();
+    }
+    view.classList.remove('swap-in');
+    void view.offsetWidth;
+    view.classList.add('swap-in');
+  };
+  const off = onAccountChange(render);
+  render();
+}
+
+/** Test hook: forget all session state. */
+export function __resetAccountForTests(): void {
+  stopEngine();
+  cloud = null;
+  loading = null;
+  loadFailed = false;
+  user = null;
+  listeners.clear();
+  openOne = null;
+}
