@@ -25,7 +25,15 @@ export interface Cloud {
   signUpEmail(email: string, password: string): Promise<void>;
   resetPassword(email: string): Promise<void>;
   signOut(): Promise<void>;
-  deleteAccount(reauth: { password?: string }): Promise<'ok' | 'needs-reauth'>;
+  /**
+   * Fresh Google sign-in before deleting. Opens the popup straight away (nothing is awaited
+   * first), so call it as the first statement of a tap handler or Safari blocks the popup.
+   */
+  reauthGoogle(): Promise<void>;
+  /** Fresh email/password sign-in before deleting. */
+  reauthPassword(password: string): Promise<void>;
+  /** Deletes users/{uid}, then the auth user. Call only right after a successful reauth. */
+  deleteAccount(): Promise<void>;
   remoteFor(uid: string): Remote;
 }
 
@@ -56,14 +64,16 @@ export function authErrorMessage(err: unknown): string {
       return 'The sign-in window was closed before finishing. Try again when you’re ready.';
     case 'auth/network-request-failed':
       return 'Can’t reach the server. Check your connection and try again.';
+    case 'auth/requires-recent-login':
+      return 'Please confirm it’s you again, then try once more.';
+    case 'auth/user-mismatch':
+      return 'That’s a different Google account. Use the one you signed in with.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Wait a moment and try again.';
     default:
       return 'Something went wrong. Please try again.';
   }
 }
-
-const POPUP_CODES = new Set(['auth/popup-closed-by-user', 'auth/popup-blocked', 'auth/cancelled-popup-request']);
 
 function toCloudUser(u: User): CloudUser {
   const google = u.providerData.some(p => p.providerId === 'google.com');
@@ -117,40 +127,22 @@ function createCloud(app: FirebaseApp): Cloud {
     async signOut() {
       await fbSignOut(auth);
     },
-    async deleteAccount(reauth) {
+    reauthGoogle() {
       const user = auth.currentUser;
-      if (!user) return 'ok';
-      const attempt = async () => {
-        await deleteDoc(userDoc(user.uid));
-        await deleteUser(user);
-      };
-      try {
-        await attempt();
-        return 'ok';
-      } catch (e) {
-        if (codeOf(e) !== 'auth/requires-recent-login') throw e;
-      }
-      // Sign-in is too old: re-authenticate once, then retry.
-      try {
-        if (toCloudUser(user).provider === 'google') {
-          await reauthenticateWithPopup(user, new GoogleAuthProvider());
-        } else if (reauth.password && user.email) {
-          await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, reauth.password));
-        } else {
-          return 'needs-reauth';
-        }
-      } catch (e) {
-        // Closed or blocked popup: ask again later. Wrong password etc. surface via authErrorMessage.
-        if (POPUP_CODES.has(codeOf(e))) return 'needs-reauth';
-        throw e;
-      }
-      try {
-        await attempt();
-        return 'ok';
-      } catch (e) {
-        if (codeOf(e) === 'auth/requires-recent-login') return 'needs-reauth';
-        throw e;
-      }
+      if (!user) return Promise.reject(Object.assign(new Error('no user'), { code: 'auth/no-current-user' }));
+      // No await before this call: the popup must open inside the user's tap.
+      return reauthenticateWithPopup(user, new GoogleAuthProvider()).then(() => {});
+    },
+    async reauthPassword(password) {
+      const user = auth.currentUser;
+      if (!user || !user.email) throw Object.assign(new Error('no user'), { code: 'auth/no-current-user' });
+      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+    },
+    async deleteAccount() {
+      const user = auth.currentUser;
+      if (!user) return;
+      await deleteDoc(userDoc(user.uid));
+      await deleteUser(user);
     },
     remoteFor(uid): Remote {
       const ref = userDoc(uid);

@@ -37,8 +37,10 @@ function makeCloud() {
     signUpEmail: vi.fn(async () => {}),
     resetPassword: vi.fn(async () => {}),
     signOut: vi.fn(async () => { set(null); }),
-    deleteAccount: vi.fn(async (): Promise<'ok' | 'needs-reauth'> => { set(null); return 'ok'; }),
-    remoteFor: vi.fn(() => ({ listen: () => () => {}, write: async () => {} })),
+    reauthGoogle: vi.fn(async () => {}),
+    reauthPassword: vi.fn(async (_p: string) => {}),
+    deleteAccount: vi.fn(async (): Promise<void> => { set(null); }),
+    remoteFor: vi.fn(() => ({ listen: vi.fn(() => () => {}), write: vi.fn(async () => {}) })),
   };
   return { cloud, set };
 }
@@ -107,27 +109,38 @@ describe('Account sheet', () => {
     expect(localStorage.getItem('bookroulette.signedIn')).toBeNull();
   });
 
-  it('signed in: shows the email and Delete; confirming delete calls deleteAccount and returns to signed out', async () => {
+  it('password user: confirm, re-enter password, then reauth and delete; back to signed out', async () => {
     openAccount();
     await flush();
     fake.set({ uid: 'u1', email: 'me@example.com', provider: 'password' });
     await flush();
     expect(sheetEl().querySelector('.acct-email')!.textContent).toBe('me@example.com');
-    expect(button('Delete my account and data')).toBeTruthy();
     expect(sheetEl().textContent).toContain(ACCOUNT_COPY.privacy);
     button('Delete my account and data').click();
     await confirmOk('Delete');
+    expect(fake.cloud.deleteAccount).not.toHaveBeenCalled();
+    const reauth = sheetEl().querySelector<HTMLElement>('.acct-reauth')!;
+    expect(reauth.hidden).toBe(false);
+    expect(reauth.textContent).toContain(ACCOUNT_COPY.reauth);
+    const pass = reauth.querySelector<HTMLInputElement>('input[type="password"]')!;
+    pass.value = 'pw123456';
+    reauth.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    expect(pass.value).toBe('');
+    await flush();
+    expect(fake.cloud.reauthPassword).toHaveBeenCalledWith('pw123456');
     expect(fake.cloud.deleteAccount).toHaveBeenCalledTimes(1);
+    expect(fake.cloud.reauthPassword.mock.invocationCallOrder[0])
+      .toBeLessThan(fake.cloud.deleteAccount.mock.invocationCallOrder[0]);
     expect(sheetEl().querySelector('.acct-email')).toBeNull();
     expect(button('Continue with Google')).toBeTruthy();
     expect(localStorage.getItem('bookroulette.signedIn')).toBeNull();
     expect(accountDetail()).toBe('Sign in to sync');
   });
 
-  it('delete needing a fresh sign-in asks password users for their password and retries', async () => {
-    fake.cloud.deleteAccount
-      .mockImplementationOnce(async () => 'needs-reauth')
-      .mockImplementationOnce(async () => { fake.set(null); return 'ok'; });
+  it('wrong password: shows the error and does not delete', async () => {
+    fake.cloud.reauthPassword.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('x'), { code: 'auth/invalid-credential' });
+    });
     openAccount();
     await flush();
     fake.set({ uid: 'u1', email: 'me@example.com', provider: 'password' });
@@ -135,15 +148,66 @@ describe('Account sheet', () => {
     button('Delete my account and data').click();
     await confirmOk('Delete');
     const reauth = sheetEl().querySelector<HTMLElement>('.acct-reauth')!;
-    expect(reauth.hidden).toBe(false);
-    expect(reauth.textContent).toContain(ACCOUNT_COPY.reauth);
-    const pass = reauth.querySelector<HTMLInputElement>('input[type="password"]')!;
-    pass.value = 'pw123456';
-    button('Delete').click();
-    expect(pass.value).toBe('');
+    reauth.querySelector<HTMLInputElement>('input[type="password"]')!.value = 'nope1234';
+    reauth.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
     await flush();
-    expect(fake.cloud.deleteAccount).toHaveBeenLastCalledWith({ password: 'pw123456' });
+    expect(fake.cloud.deleteAccount).not.toHaveBeenCalled();
+    expect(sheetEl().querySelector('.acct-err')!.textContent).toMatch(/don.t match/);
+  });
+
+  it('Google user: Confirm with Google calls reauthGoogle synchronously in the tap, then deletes', async () => {
+    openAccount();
+    await flush();
+    fake.set({ uid: 'g1', email: 'g@example.com', provider: 'google' });
+    await flush();
+    button('Delete my account and data').click();
+    await confirmOk('Delete');
+    button(ACCOUNT_COPY.googleConfirm).click();
+    // No await before the popup: it must already have been called when click() returns.
+    expect(fake.cloud.reauthGoogle).toHaveBeenCalledTimes(1);
+    expect(fake.cloud.deleteAccount).not.toHaveBeenCalled();
+    await flush();
+    expect(fake.cloud.deleteAccount).toHaveBeenCalledTimes(1);
     expect(button('Continue with Google')).toBeTruthy();
+  });
+
+  it('a failure after delete started signs out, clears the flag and never restarts sync', async () => {
+    fake.cloud.deleteAccount.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('x'), { code: 'auth/network-request-failed' });
+    });
+    openAccount();
+    await flush();
+    fake.set({ uid: 'g1', email: 'g@example.com', provider: 'google' });
+    await flush();
+    expect(fake.cloud.remoteFor).toHaveBeenCalledTimes(1);
+    button('Delete my account and data').click();
+    await confirmOk('Delete');
+    button(ACCOUNT_COPY.googleConfirm).click();
+    await flush();
+    expect(fake.cloud.deleteAccount).toHaveBeenCalledTimes(1);
+    expect(fake.cloud.signOut).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('bookroulette.signedIn')).toBeNull();
+    expect(document.body.textContent).toContain(ACCOUNT_COPY.deleteFailed);
+    expect(button('Continue with Google')).toBeTruthy();
+    // Close the sheet: still no new engine, no write.
+    sheetEl().querySelector<HTMLButtonElement>('.sheet-x')!.click();
+    await flush();
+    expect(fake.cloud.remoteFor).toHaveBeenCalledTimes(1);
+    const remote = fake.cloud.remoteFor.mock.results[0].value;
+    expect(remote.write).not.toHaveBeenCalled();
+  });
+
+  it('Enter in the password field submits the sign-in form', async () => {
+    openAccount();
+    await flush();
+    const s = sheetEl();
+    const form = s.querySelector<HTMLFormElement>('form.acct-form')!;
+    expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.textContent).toBe('Sign in');
+    s.querySelector<HTMLInputElement>('input[type="email"]')!.value = 'a@b.co';
+    s.querySelector<HTMLInputElement>('input[type="password"]')!.value = 'secret12';
+    form.requestSubmit();
+    await flush();
+    expect(fake.cloud.signInEmail).toHaveBeenCalledWith('a@b.co', 'secret12');
   });
 
   it('delete while offline does not call deleteAccount', async () => {

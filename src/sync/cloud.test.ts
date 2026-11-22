@@ -13,6 +13,8 @@ describe('authErrorMessage', () => {
     ['auth/popup-blocked', /blocked/],
     ['auth/popup-closed-by-user', /closed/],
     ['auth/network-request-failed', /connection/],
+    ['auth/requires-recent-login', /confirm it.s you/],
+    ['auth/user-mismatch', /different Google account/],
   ])('%s', (code, re) => {
     expect(authErrorMessage(err(code))).toMatch(re);
   });

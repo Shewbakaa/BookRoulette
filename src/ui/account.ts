@@ -21,7 +21,10 @@ export const ACCOUNT_COPY = {
   deleteConfirm: "Delete your account and synced books? Books on this device stay. This can't be undone.",
   deleteOffline: "You're offline. Connect to delete your account.",
   reauth: 'Enter your password to confirm',
-  googleReauth: "Google didn't confirm it's you. Tap Delete my account and data to try again.",
+  confirmIt: "Confirm it's you",
+  googleConfirm: 'Confirm with Google',
+  deleteFailed: "Couldn't finish deleting your account. Sign in again to try once more. Your books stay on this device.",
+  loading: 'Still getting ready. Try again in a moment.',
   deletedElsewhere: 'Your synced library was deleted. Your books stay on this device.',
   deleted: 'Account deleted. Your books stay on this device.',
 } as const;
@@ -38,6 +41,8 @@ let user: CloudUser | null = null;
 let engine: SyncEngine | null = null;
 let engineOff: (() => void) | null = null;
 let status: SyncStatus = 'idle';
+/** True from the moment account deletion starts: sync must never restart for this session. */
+let deleting = false;
 const listeners = new Set<() => void>();
 
 const notify = (): void => { listeners.forEach((fn) => { try { fn(); } catch { /* ignore */ } }); };
@@ -102,6 +107,7 @@ function onUser(u: CloudUser | null): void {
   }
   const same = user?.uid === u.uid && engine;
   user = u;
+  if (deleting) { notify(); return; } // never resume syncing mid-delete
   setFlag(true);
   if (!same) startEngine(u);
   notify();
@@ -146,6 +152,7 @@ export function initSync(): void {
 /** Detail for the menu's Account row. */
 export function accountDetail(): string {
   if (!user) return flagged() && loadFailed ? 'Offline' : 'Sign in to sync';
+  if (deleting) return 'Deleting…';
   switch (status) {
     case 'syncing': return 'Syncing…';
     case 'offline': return 'Offline';
@@ -155,6 +162,7 @@ export function accountDetail(): string {
 }
 
 function statusLine(s: SyncStatus): string {
+  if (deleting) return 'Deleting…';
   switch (s) {
     case 'synced': return 'Synced just now';
     case 'offline': return "Offline. Changes will sync when you're back online.";
@@ -212,7 +220,6 @@ let openOne: Sheet | null = null;
 /** Opens the Account sheet (signed-out form or signed-in status). */
 export function openAccount(): void {
   if (openOne && !openOne.closed) return;
-  let deletePending = false; // delete started, waiting for a fresh sign-in; sync is paused
   let mode: 'in' | 'out' | null = null;
   let statusEl: HTMLElement | null = null;
   let emailEl: HTMLElement | null = null;
@@ -223,8 +230,6 @@ export function openAccount(): void {
     onClose: () => {
       off();
       if (openOne === sheet) openOne = null;
-      // Delete was abandoned half way: the person is still signed in, so resume syncing.
-      if (deletePending && user && !engine) startEngine(user);
     },
   });
   openOne = sheet;
@@ -247,14 +252,21 @@ export function openAccount(): void {
     email.placeholder = 'you@example.com';
     const pass = textInput('password', 'password', 'current-password');
     const signIn = btn('btn-secondary btn-big acct-signin', 'Sign in');
+    signIn.type = 'submit'; // Enter/Go signs in, and iOS offers to save the password
     const create = btn('btn-secondary btn-big acct-create', 'Create account');
     const forgot = btn('btn-tertiary acct-forgot', 'Forgot password?');
     const form = el('form', 'acct-form');
     form.noValidate = true;
-    form.append(field('Email', email), field('Password', pass));
-    const btns = el('div', 'backup-btns acct-btns');
-    btns.append(signIn, create);
+    form.append(field('Email', email), field('Password', pass), err, signIn);
     const all = [google, signIn, create, forgot];
+
+    // The Google popup must open straight from the tap, so wait until Firebase is loaded.
+    const setGoogleReady = (ready: boolean): void => {
+      google.setAttribute('aria-disabled', ready ? 'false' : 'true');
+      google.classList.toggle('acct-waiting', !ready);
+    };
+    setGoogleReady(!!cloud);
+    if (!cloud) void ensureCloud().then((c) => setGoogleReady(!!c), () => {});
 
     const busy = (on: boolean): void => { all.forEach((b) => { b.disabled = on; }); };
     const showErr = (msg: string): void => { err.textContent = msg; };
@@ -265,13 +277,15 @@ export function openAccount(): void {
     };
 
     google.addEventListener('click', () => {
+      if (!cloud) {
+        showErr(ACCOUNT_COPY.loading);
+        void ensureCloud().then((c) => setGoogleReady(!!c), () => {});
+        return;
+      }
+      // Synchronous call from the tap: Safari only allows popups opened directly by a gesture.
+      const run = cloud.signInGoogle();
       showErr('');
       busy(true);
-      // Call signInGoogle synchronously when Firebase is ready: Safari only allows popups from a tap.
-      const run = cloud ? cloud.signInGoogle() : ensureCloud().then((c) => {
-        if (!c) throw new Error('no-cloud');
-        return c.signInGoogle();
-      });
       run.then(done, (e: unknown) => {
         const msg = errorText(e);
         showErr(standalone() ? `${msg} ${ACCOUNT_COPY.popupHint}` : msg);
@@ -296,7 +310,6 @@ export function openAccount(): void {
         .then(done, (e: unknown) => showErr(errorText(e)))
         .finally(() => busy(false));
     };
-    signIn.addEventListener('click', () => emailAttempt('in'));
     create.addEventListener('click', () => emailAttempt('up'));
     form.addEventListener('submit', (e) => { e.preventDefault(); emailAttempt('in'); });
 
@@ -318,7 +331,8 @@ export function openAccount(): void {
         .finally(() => busy(false));
     });
 
-    view.replaceChildren(pitch, google, divider, form, err, btns, forgot);
+    create.classList.add('acct-create-gap');
+    view.replaceChildren(pitch, google, divider, form, create, forgot);
   };
 
   /* ---------- signed in ---------- */
@@ -373,66 +387,87 @@ export function openAccount(): void {
       });
     });
 
-    const finishDelete = (): void => {
-      deletePending = false;
-      user = null;
-      setFlag(false);
-      notify();
-      toast(ACCOUNT_COPY.deleted, 'info', 4000);
+    const offline = (): boolean => {
+      if (navigator.onLine !== false) return false;
+      showErr(ACCOUNT_COPY.deleteOffline);
+      return true;
     };
 
-    const tryDelete = async (password?: string): Promise<void> => {
+    // Runs only after a fresh sign-in succeeded. From here on sync never restarts.
+    const doDelete = async (): Promise<void> => {
       if (!cloud) return;
-      if (navigator.onLine === false) {
-        showErr(ACCOUNT_COPY.deleteOffline);
-        return;
-      }
-      showErr('');
-      busy(true);
+      deleting = true;
       stopEngine(); // first, so a pending write can't recreate users/{uid}
-      deletePending = true;
+      notify();
       try {
-        const r = await cloud.deleteAccount(password ? { password } : {});
-        if (r === 'ok') {
-          finishDelete();
-          return;
-        }
-        if (u.provider === 'password') showReauth();
-        else showErr(ACCOUNT_COPY.googleReauth);
-      } catch (e) {
-        showErr(errorText(e));
-      } finally {
-        busy(false);
+        await cloud.deleteAccount();
+        deleting = false;
+        user = null;
+        setFlag(false);
+        notify();
+        toast(ACCOUNT_COPY.deleted, 'info', 4000);
+      } catch {
+        // The cloud copy may already be gone: don't sync again, sign out instead.
+        deleting = false;
+        user = null;
+        setFlag(false);
+        notify();
+        toast(ACCOUNT_COPY.deleteFailed, 'warn', 6000);
+        try { await cloud.signOut(); } catch { /* flag is cleared; nothing resumes on launch */ }
       }
     };
 
-    const showReauth = (): void => {
-      const pass = textInput('password', 'password', 'current-password');
-      const go = btn('btn-primary btn-big acct-reauth-go', 'Delete');
-      const run = (): void => {
-        const pw = pass.value;
-        pass.value = '';
-        if (!pw) {
-          showErr(ACCOUNT_COPY.reauth);
-          return;
-        }
-        void tryDelete(pw);
-      };
-      go.addEventListener('click', run);
-      pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
-      reauth.replaceChildren(field(ACCOUNT_COPY.reauth, pass), go);
+    const reauthFailed = (e: unknown): void => {
+      showErr(errorText(e));
+      busy(false);
+    };
+
+    const showConfirmStep = (): void => {
+      const c = cloud;
+      if (!c) return;
+      const nodes: Node[] = [el('p', 'acct-confirm-title', ACCOUNT_COPY.confirmIt)];
+      const cancel = btn('btn-tertiary acct-confirm-cancel', 'Cancel');
+      cancel.addEventListener('click', () => { reauth.hidden = true; reauth.replaceChildren(); showErr(''); });
+      if (u.provider === 'google') {
+        const go = btn('btn-primary btn-big acct-reauth-google', ACCOUNT_COPY.googleConfirm);
+        go.addEventListener('click', () => {
+          const p = c.reauthGoogle(); // first statement: the popup must open from this tap
+          showErr('');
+          busy(true);
+          p.then(() => doDelete(), reauthFailed);
+        });
+        all.push(go);
+        nodes.push(go, cancel);
+      } else {
+        const form = el('form', 'acct-form');
+        form.noValidate = true;
+        const pass = textInput('password', 'password', 'current-password');
+        const go = btn('btn-primary btn-big acct-reauth-go', 'Delete my account and data');
+        go.type = 'submit';
+        form.append(field(ACCOUNT_COPY.reauth, pass), go);
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const pw = pass.value;
+          pass.value = ''; // never keep the password around
+          if (!pw) { showErr(ACCOUNT_COPY.reauth); return; }
+          if (offline()) return;
+          showErr('');
+          busy(true);
+          c.reauthPassword(pw).then(() => doDelete(), reauthFailed);
+        });
+        all.push(go);
+        nodes.push(form, cancel);
+        window.setTimeout(() => pass.focus({ preventScroll: true }), 0);
+      }
+      reauth.replaceChildren(...nodes);
       reauth.hidden = false;
-      all.push(go);
-      pass.focus({ preventScroll: true });
     };
 
     del.addEventListener('click', () => {
-      if (navigator.onLine === false) {
-        showErr(ACCOUNT_COPY.deleteOffline);
-        return;
-      }
+      showErr('');
+      if (offline()) return;
       void askConfirm({ message: [ACCOUNT_COPY.deleteConfirm], ok: 'Delete', cancel: 'Cancel' }).then((ok) => {
-        if (ok) void tryDelete();
+        if (ok) showConfirmStep();
       });
     });
 
@@ -454,7 +489,6 @@ export function openAccount(): void {
     if (user) {
       renderIn(user);
     } else {
-      deletePending = false;
       renderOut();
     }
     view.classList.remove('swap-in');
@@ -472,6 +506,7 @@ export function __resetAccountForTests(): void {
   loading = null;
   loadFailed = false;
   user = null;
+  deleting = false;
   listeners.clear();
   openOne = null;
 }

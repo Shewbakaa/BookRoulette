@@ -1202,3 +1202,7 @@ button { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .acct-view.swap-in { animation-duration: 0.01ms !important; }
 }
+.acct-google.acct-waiting { opacity: 0.5; }
+.acct-create-gap { margin-top: 12px; }
+.acct-confirm-title { margin: 0 0 4px; font-family: var(--serif); font-size: 20px; color: var(--ink); }
+.acct-confirm-cancel { align-self: center; }
