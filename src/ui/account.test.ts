@@ -51,11 +51,11 @@ vi.mock('../sync/cloud', () => ({
   loadCloud: async () => fake.cloud as unknown as Cloud,
   authErrorMessage: (e: unknown) =>
     (e as { code?: string }).code === 'auth/invalid-credential'
-      ? 'That email and password don’t match. Check them and try again.'
+      ? "That email and password don't match. Check them and try again."
       : 'Something went wrong. Please try again.',
 }));
 
-const { openAccount, accountDetail, ACCOUNT_COPY, __resetAccountForTests } = await import('./account');
+const { openAccount, accountDetail, initSync, ACCOUNT_COPY, __resetAccountForTests } = await import('./account');
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
@@ -83,7 +83,7 @@ describe('Account sheet', () => {
     const s = sheetEl();
     expect(s.textContent).toContain(ACCOUNT_COPY.pitch);
     expect(s.querySelector('.acct-privacy')!.textContent).toBe(
-      "Signing in stores your email and your book list in BookRoulette's database so they can sync. Only you can read your books. Nothing else is collected, and you can delete it all here at any time.",
+      "Signing in stores your email (and, with Google, your name and photo) and your book list in BookRoulette's database so they can sync. Only you can read your books. You can delete it all here at any time.",
     );
     expect(accountDetail()).toBe('Sign in to sync');
     button('Continue with Google').click();
@@ -104,7 +104,7 @@ describe('Account sheet', () => {
     expect(pass.value).toBe('');
     await flush();
     expect(fake.cloud.signInEmail).toHaveBeenCalledWith('a@b.co', 'hunter22');
-    expect(s.querySelector('.acct-err')!.textContent).toBe('That email and password don’t match. Check them and try again.');
+    expect(s.querySelector('.acct-err')!.textContent).toBe("That email and password don't match. Check them and try again.");
     expect(pass.value).toBe('');
     expect(localStorage.getItem('bookroulette.signedIn')).toBeNull();
   });
@@ -233,5 +233,143 @@ describe('Account sheet', () => {
     expect(fake.cloud.signOut).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem('bookroulette.signedIn')).toBeNull();
     expect(button('Continue with Google')).toBeTruthy();
+  });
+
+  it('missing email keeps the typed password; a real attempt clears it', async () => {
+    openAccount();
+    await flush();
+    const s = sheetEl();
+    const pass = s.querySelector<HTMLInputElement>('input[type="password"]')!;
+    pass.value = 'hunter22';
+    button('Sign in').click();
+    expect(s.querySelector('.acct-err')!.textContent).toBe('Enter your email and password.');
+    expect(pass.value).toBe('hunter22');
+    expect(fake.cloud.signInEmail).not.toHaveBeenCalled();
+    s.querySelector<HTMLInputElement>('input[type="email"]')!.value = 'a@b.co';
+    button('Sign in').click();
+    expect(pass.value).toBe('');
+  });
+
+  it('delete persists the cleared flag and a deleting marker before deleteAccount, then clears the marker', async () => {
+    let seen: [string | null, string | null] = [null, null];
+    fake.cloud.deleteAccount.mockImplementationOnce(async () => {
+      seen = [localStorage.getItem('bookroulette.signedIn'), localStorage.getItem('bookroulette.deleting')];
+      fake.set(null);
+    });
+    openAccount();
+    await flush();
+    fake.set({ uid: 'u1', email: 'me@example.com', provider: 'password' });
+    await flush();
+    expect(localStorage.getItem('bookroulette.signedIn')).toBe('1');
+    button('Delete my account and data').click();
+    await confirmOk('Delete');
+    const reauth = sheetEl().querySelector<HTMLElement>('.acct-reauth')!;
+    reauth.querySelector<HTMLInputElement>('input[type="password"]')!.value = 'pw123456';
+    reauth.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await flush();
+    expect(seen).toEqual([null, 'u1']);
+    expect(localStorage.getItem('bookroulette.deleting')).toBeNull();
+  });
+
+  it('a failed delete clears the deleting marker once sign-out finishes', async () => {
+    fake.cloud.deleteAccount.mockImplementationOnce(async () => { throw new Error('x'); });
+    openAccount();
+    await flush();
+    fake.set({ uid: 'g1', email: 'g@example.com', provider: 'google' });
+    await flush();
+    button('Delete my account and data').click();
+    await confirmOk('Delete');
+    button(ACCOUNT_COPY.googleConfirm).click();
+    await flush();
+    expect(fake.cloud.signOut).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('bookroulette.deleting')).toBeNull();
+  });
+
+  it('killed mid-delete: a restored session for that uid never starts sync, signs out and says so', async () => {
+    localStorage.setItem('bookroulette.deleting', 'u1');
+    localStorage.setItem('bookroulette.signedIn', '1'); // even if the flag somehow survived
+    fake.cloud.onUser.mockImplementation((fn: UserFn) => {
+      fn({ uid: 'u1', email: 'me@example.com', provider: 'password' }); // Firebase restores the session
+      return () => {};
+    });
+    initSync();
+    await flush();
+    expect(fake.cloud.onUser).toHaveBeenCalled();
+    expect(fake.cloud.remoteFor).not.toHaveBeenCalled(); // no engine, so nothing can be written
+    expect(fake.cloud.signOut).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('bookroulette.signedIn')).toBeNull();
+    expect(localStorage.getItem('bookroulette.deleting')).toBeNull();
+    expect(document.body.textContent).toContain(ACCOUNT_COPY.deleteFailed);
+    expect(accountDetail()).toBe('Sign in to sync');
+  });
+
+  it('a restored session for a different uid syncs normally', async () => {
+    localStorage.setItem('bookroulette.deleting', 'other');
+    localStorage.setItem('bookroulette.signedIn', '1');
+    fake.cloud.onUser.mockImplementation((fn: UserFn) => {
+      fn({ uid: 'u1', email: 'me@example.com', provider: 'password' });
+      return () => {};
+    });
+    initSync();
+    await flush();
+    expect(fake.cloud.remoteFor).toHaveBeenCalledTimes(1);
+    expect(fake.cloud.signOut).not.toHaveBeenCalled();
+  });
+
+  it('while a returning session restores, shows "Checking your account…" instead of the sign-in form', async () => {
+    localStorage.setItem('bookroulette.signedIn', '1');
+    let userFn: UserFn = () => {};
+    fake.cloud.onUser.mockImplementation((fn: UserFn) => { userFn = fn; return () => {}; });
+    initSync();
+    expect(accountDetail()).toBe(ACCOUNT_COPY.checking);
+    openAccount();
+    await flush();
+    expect(sheetEl().textContent).toContain(ACCOUNT_COPY.checking);
+    expect(sheetEl().querySelector('.acct-google')).toBeNull();
+    userFn({ uid: 'u1', email: 'me@example.com', provider: 'password' });
+    await flush();
+    expect(sheetEl().querySelector('.acct-email')!.textContent).toBe('me@example.com');
+    userFn(null);
+    await flush();
+    expect(button('Continue with Google')).toBeTruthy();
+    expect(accountDetail()).toBe('Sign in to sync');
+  });
+
+  it('shows "Up to date" once synced', async () => {
+    fake.cloud.remoteFor.mockImplementation(() => ({
+      listen: vi.fn((onDoc: (d: unknown, m: { fromServer: boolean; pendingWrites: boolean }) => void) => {
+        queueMicrotask(() => onDoc({ app: 'bookroulette', version: 1, books: [], tombstones: {} }, { fromServer: true, pendingWrites: false }));
+        return () => {};
+      }),
+      write: vi.fn(async () => {}),
+    }));
+    openAccount();
+    await flush();
+    fake.set({ uid: 'u1', email: 'me@example.com', provider: 'password' });
+    await flush();
+    expect(sheetEl().querySelector('.acct-status')!.textContent).toBe('Up to date');
+  });
+
+  it('Google reauth failure in the Home Screen app explains how to delete from Safari', async () => {
+    fake.cloud.reauthGoogle.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('x'), { code: 'auth/popup-blocked' });
+    });
+    const had = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: true }) });
+    try {
+      openAccount();
+      await flush();
+      fake.set({ uid: 'g1', email: 'g@example.com', provider: 'google' });
+      await flush();
+      button('Delete my account and data').click();
+      await confirmOk('Delete');
+      button(ACCOUNT_COPY.googleConfirm).click();
+      await flush();
+      expect(fake.cloud.deleteAccount).not.toHaveBeenCalled();
+      expect(sheetEl().querySelector('.acct-err')!.textContent).toContain(ACCOUNT_COPY.googleDeleteHint);
+    } finally {
+      if (had) Object.defineProperty(window, 'matchMedia', had);
+      else delete (window as { matchMedia?: unknown }).matchMedia;
+    }
   });
 });

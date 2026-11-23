@@ -188,7 +188,7 @@ describe('SyncEngine', () => {
     expect(titles(remote.server as Library)).toEqual(['Kept']);
   });
 
-  it('offline: writes never settle, status is offline, syncNow resolves promptly', async () => {
+  it('offline: local edits stay local (no queued writes), syncNow resolves promptly, upload after the next server snapshot', async () => {
     vi.stubGlobal('navigator', { ...navigator, onLine: true });
     const eng = new SyncEngine(store, remote);
     eng.start();
@@ -206,22 +206,71 @@ describe('SyncEngine', () => {
     await flush();
     expect(done).toBe(true);
     expect(eng.status()).toBe('offline');
-    expect(remote.writes.length).toBe(1);
-
-    // A second change while the first write is still queued is handed off too.
     store.add({ title: 'Two', author: 'A', genre: 'Fiction' });
     await eng.syncNow();
     await flush();
-    expect(remote.writes.length).toBe(2);
+    expect(remote.writes.length).toBe(0); // nothing queued to replay as a whole-doc overwrite
 
     vi.stubGlobal('navigator', { ...navigator, onLine: true });
     window.dispatchEvent(new Event('online'));
-    expect(eng.status()).toBe('syncing');
-    remote.goOnline();
+    remote.online = true;
+    await eng.syncNow();
     await flush();
+    expect(remote.writes.length).toBe(0); // still waits for the server to answer
+    expect(eng.status()).toBe('syncing');
+
+    remote.push(doc([])); // the server answers again (unchanged)
+    await flush();
+    expect(remote.writes.length).toBe(1);
     expect(eng.status()).toBe('synced');
     expect(titles(remote.server as Library)).toEqual(['One', 'Two']);
-    expect(remote.writes.length).toBe(2);
+    eng.stop();
+  });
+
+  it('a cache-only snapshot (Firestore offline) pauses writes until the server answers', async () => {
+    vi.useFakeTimers();
+    const eng = new SyncEngine(store, remote, { debounceMs: 10 });
+    eng.start();
+    remote.push(doc([book('a', 'A')]));
+    await vi.runAllTimersAsync();
+    remote.pushCache(doc([book('a', 'A')]));
+    store.add({ title: 'Local', author: 'A', genre: 'Fiction' });
+    await vi.runAllTimersAsync();
+    expect(remote.writes.length).toBe(0);
+    remote.push(doc([book('a', 'A')]));
+    await vi.runAllTimersAsync();
+    expect(remote.writes.length).toBe(1);
+    expect(titles(remote.writes[0])).toEqual(['A', 'Local']);
+    eng.stop();
+  });
+
+  it('remote gained a book while this device was offline: after reconnect both books exist', async () => {
+    vi.stubGlobal('navigator', { ...navigator, onLine: true });
+    const eng = new SyncEngine(store, remote);
+    eng.start();
+    remote.push(doc([book('a', 'Shared')]));
+    await flush();
+
+    remote.online = false;
+    vi.stubGlobal('navigator', { ...navigator, onLine: false });
+    window.dispatchEvent(new Event('offline'));
+    store.add({ title: 'Offline add', author: 'A', genre: 'Fiction' });
+    await eng.syncNow();
+    await flush();
+    expect(remote.writes.length).toBe(0);
+
+    // Meanwhile another device added a book (and edited the shared one) on the server.
+    remote.server = doc([book('a', 'Shared edited', { updatedAt: T }), book('b', 'Other device')]);
+
+    vi.stubGlobal('navigator', { ...navigator, onLine: true });
+    window.dispatchEvent(new Event('online'));
+    remote.online = true;
+    remote.push(remote.server);
+    await flush();
+    expect(remote.writes.length).toBe(1);
+    expect(titles(remote.server as Library)).toEqual(['Offline add', 'Other device', 'Shared edited']);
+    expect(titles(store.snapshot())).toEqual(['Offline add', 'Other device', 'Shared edited']);
+    expect(eng.status()).toBe('synced');
     eng.stop();
   });
 

@@ -57,8 +57,9 @@ const EMPTY: Library = { books: [], tombstones: {} };
  * with local data (never applied raw); writes happen only when the merge differs from
  * what the remote already holds, so applying a remote change never echoes back.
  *
- * Writes start only after the first snapshot from the server, so a cache-only "no doc"
- * can never overwrite the cloud library. Writes are handed off without waiting for the
+ * Writes happen only while the latest snapshot came from the server (and the device has not
+ * gone offline since), so a cache-only "no doc" can never overwrite the cloud library and no
+ * whole-doc write is queued offline to clobber newer cloud data when it replays later. Writes are handed off without waiting for the
  * server ack (Firestore queues them offline); status comes from snapshot metadata and
  * navigator.onLine.
  */
@@ -67,7 +68,7 @@ export class SyncEngine {
   private state: SyncStatus = 'idle';
   private statusSubs = new Set<(s: SyncStatus) => void>();
   private running = false;
-  private ready = false;       // a server snapshot has been seen; writes allowed
+  private ready = false;       // the latest snapshot came from the server (and we're online); writes allowed
   private lastRemote: Library | null = null; // what the remote holds (or will, once our write lands)
   private serverDoc: Library | null = null; // last doc the server confirmed (no pending writes)
   private serverHadDoc = false; // the server has confirmed an existing doc at least once
@@ -98,7 +99,14 @@ export class SyncEngine {
       if (origin === 'local') this.schedule();
     }));
     if (typeof window !== 'undefined') {
-      const net = () => { if (gen === this.gen) this.refresh(); };
+      // Offline, Firestore would queue every write as a whole-doc overwrite and replay it later,
+      // clobbering newer cloud data. So stop writing until the next server snapshot, which
+      // merges with what the cloud has meanwhile and pushes through the usual path.
+      const net = (e: Event) => {
+        if (gen !== this.gen) return;
+        if (e.type === 'offline') this.ready = false;
+        this.refresh();
+      };
       window.addEventListener('online', net);
       window.addEventListener('offline', net);
       this.unsubs.push(() => {
@@ -148,8 +156,11 @@ export class SyncEngine {
       if (!this.ready) { this.errored = true; this.refresh(); }
       return;
     }
+    // Writes are allowed only while the snapshot comes from the server. A cache-only snapshot
+    // (offline) pauses them; local edits stay local until the server answers again.
+    this.ready = meta.fromServer;
     if (remote === null) {
-      if (!meta.fromServer) return; // cache doesn't know; wait for the server
+      if (!meta.fromServer) { this.refresh(); return; } // cache doesn't know; wait for the server
       // Only a doc the server itself had can be "deleted". A null after our own rejected
       // first upload is just Firestore reverting it (handled as an error by the write).
       if (this.serverHadDoc) {
@@ -160,7 +171,6 @@ export class SyncEngine {
         return;
       }
     }
-    if (meta.fromServer) this.ready = true;
     this.remotePending = meta.pendingWrites;
     if (meta.fromServer && !meta.pendingWrites) {
       this.serverDoc = remote;

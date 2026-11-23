@@ -237,12 +237,45 @@ describe('Store change times and tombstones', () => {
     const bs = new Store(s).books();
     expect(bs.map(b => [b.id, b.updatedAt])).toEqual([['a', 5], ['b', 9], ['c', 5]]);
   });
-  it('importJson stamps imported books with a fresh updatedAt', () => {
+  it('importJson keeps the backup updatedAt (filled from finishedAt ?? addedAt when missing)', () => {
     const { store } = mk();
-    const book = { id: 'z', title: 'T', author: 'A', genre: 'G', color: '#000', status: 'unread', addedAt: 7 };
-    const r = store.importJson(JSON.stringify({ app: 'bookroulette', version: 1, books: [book] }));
-    expect(r.ok).toBe(true);
-    expect(store.books()[0].updatedAt).toBeGreaterThan(7);
+    const base = { title: 'T', author: 'A', genre: 'G', color: '#000', status: 'unread', addedAt: 7 };
+    const r = store.importJson(JSON.stringify({ app: 'bookroulette', version: 1, books: [
+      { ...base, id: 'z' },
+      { ...base, id: 'y', updatedAt: 42 },
+    ] }));
+    expect(r).toEqual({ ok: true, added: 2 });
+    const bs = store.books();
+    expect(bs.find(b => b.id === 'z')!.updatedAt).toBe(7);
+    expect(bs.find(b => b.id === 'y')!.updatedAt).toBe(42);
+  });
+  it('importJson restores a locally deleted book as a fresh change and drops its tombstone', () => {
+    const { store } = mk();
+    const b = added(store, inp('Dune'));
+    const backup = store.exportJson();
+    store.remove(b.id);
+    const tomb = store.snapshot().tombstones[b.id];
+    expect(store.importJson(backup)).toEqual({ ok: true, added: 1 });
+    expect(store.snapshot().tombstones[b.id]).toBeUndefined();
+    expect(store.books()[0].updatedAt).toBeGreaterThan(tomb);
+    // The synced copy of the same deletion can't remove it again.
+    expect(mergeLibraries(store.snapshot(), { books: [], tombstones: { [b.id]: tomb } }).books).toHaveLength(1);
+  });
+  it('a restored older copy loses to a newer cloud copy; a restored deleted book still survives', () => {
+    const { store } = mk();
+    const base = { author: 'A', genre: 'G', color: '#000', status: 'unread' as const, addedAt: 7 };
+    const deleted = added(store, inp('Gone'));
+    const backup = JSON.parse(store.exportJson());
+    backup.books.push({ ...base, id: 'kept', title: 'Old title', updatedAt: 10 });
+    store.remove(deleted.id);
+    expect(store.importJson(JSON.stringify(backup))).toEqual({ ok: true, added: 2 });
+    const cloud = {
+      books: [{ ...base, id: 'kept', title: 'New title', updatedAt: 20 }],
+      tombstones: { [deleted.id]: Date.now() - 1000 },
+    };
+    const m = mergeLibraries(store.snapshot(), cloud);
+    expect(m.books.find(x => x.id === 'kept')!.title).toBe('New title');
+    expect(m.books.map(x => x.id)).toContain(deleted.id);
   });
   it('replaceFromSync notifies remote and returns false when identical', () => {
     const { store } = mk();

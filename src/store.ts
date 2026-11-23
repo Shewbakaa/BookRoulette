@@ -240,9 +240,12 @@ export class Store {
       if (copy.status === 'reading') {
         if (reading) { copy.status = 'unread'; delete copy.finishedAt; } else reading = true;
       }
-      // Restoring a backup is a fresh local change: it must beat any older deletion record.
-      copy.updatedAt = Date.now();
-      delete this.tombs[copy.id];
+      // Keep the backup's own updatedAt, so a newer copy of the same book in the cloud still wins.
+      // Only a book this device deleted is restored as a fresh change that beats its deletion.
+      if (copy.id in this.tombs) {
+        copy.updatedAt = Math.max(Date.now(), this.tombs[copy.id] + 1); // strictly newer, even in the same ms
+        delete this.tombs[copy.id];
+      }
       this.list.push(copy);
       ids.add(copy.id);
       if (copy.isbn) isbns.add(copy.isbn);

@@ -38,7 +38,7 @@ Today a library lives only in one browser's storage. It is lost when Safari data
 - Menu gets an **Account** row: detail shows "Sign in to sync" or the signed-in email.
 - Account sheet (Reading Lamp style):
   - signed out: one line on what sync does, **Continue with Google**, email/password form (sign in / create account / forgot password), the privacy note;
-  - signed in: email, "Synced just now" status, **Sync now**, **Sign out**, **Delete my account and data** (with a confirm and, if Firebase requires it, a fresh sign-in).
+  - signed in: email, "Up to date" status, **Sync now**, **Sign out**, **Delete my account and data** (with a confirm and, if Firebase requires it, a fresh sign-in).
 - A quiet sync status (synced / syncing / offline / error) shows in the Account row; no banners on the main screen.
 
 ### Data model

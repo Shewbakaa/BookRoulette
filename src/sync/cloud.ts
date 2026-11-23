@@ -48,26 +48,26 @@ export function authErrorMessage(err: unknown): string {
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
     case 'auth/invalid-login-credentials':
-      return 'That email and password don’t match. Check them and try again.';
+      return "That email and password don't match. Check them and try again.";
     case 'auth/user-not-found':
-      return 'There’s no account with that email yet. You can create one instead.';
+      return "There's no account with that email yet. You can create one instead.";
     case 'auth/email-already-in-use':
       return 'That email already has an account. Try signing in instead.';
     case 'auth/weak-password':
       return 'Choose a longer password (at least 6 characters).';
     case 'auth/invalid-email':
-      return 'That doesn’t look like an email address.';
+      return "That doesn't look like an email address.";
     case 'auth/popup-blocked':
       return 'The sign-in window was blocked. Allow pop-ups for this site and try again.';
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
-      return 'The sign-in window was closed before finishing. Try again when you’re ready.';
+      return "The sign-in window was closed before finishing. Try again when you're ready.";
     case 'auth/network-request-failed':
-      return 'Can’t reach the server. Check your connection and try again.';
+      return "Can't reach the server. Check your connection and try again.";
     case 'auth/requires-recent-login':
-      return 'Please confirm it’s you again, then try once more.';
+      return "Please confirm it's you again, then try once more.";
     case 'auth/user-mismatch':
-      return 'That’s a different Google account. Use the one you signed in with.';
+      return "That's a different Google account. Use the one you signed in with.";
     case 'auth/too-many-requests':
       return 'Too many attempts. Wait a moment and try again.';
     default:

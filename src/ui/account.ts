@@ -11,13 +11,18 @@ import { askConfirm } from './prompt';
 import { toast } from './toast';
 
 const FLAG = 'bookroulette.signedIn';
+/** uid whose account deletion started. Survives the app being killed mid-delete. */
+const DELETING = 'bookroulette.deleting';
 
 export const ACCOUNT_COPY = {
   pitch: 'Sign in to keep your books safe and the same on all your devices.',
-  privacy: "Signing in stores your email and your book list in BookRoulette's database so they can sync. Only you can read your books. Nothing else is collected, and you can delete it all here at any time.",
-  popupHint: 'Google sign-in can be blocked in the Home Screen app. Use email and password, or sign in once in Safari.',
+  privacy: "Signing in stores your email (and, with Google, your name and photo) and your book list in BookRoulette's database so they can sync. Only you can read your books. You can delete it all here at any time.",
+  popupHint: "Google sign-in often doesn't work in the Home Screen app. Use email and password here, or use BookRoulette in Safari.",
+  googleDeleteHint: 'To delete a Google account, open BookRoulette in Safari, sign in with Google and delete it there.',
   signedIn: 'Signed in. Syncing your books',
-  signOutConfirm: 'Sign out? Your books stay on this device.',
+  signOutConfirm: 'Sign out? Your books stay on this device and will be added to whichever account signs in next.',
+  checking: 'Checking your account…',
+  upToDate: 'Up to date',
   deleteConfirm: "Delete your account and synced books? Books on this device stay. This can't be undone.",
   deleteOffline: "You're offline. Connect to delete your account.",
   reauth: 'Enter your password to confirm',
@@ -56,6 +61,17 @@ export function onAccountChange(fn: () => void): () => void {
 const flagged = (): boolean => {
   try { return localStorage.getItem(FLAG) === '1'; } catch { return false; }
 };
+const deletingUid = (): string | null => {
+  try { return localStorage.getItem(DELETING); } catch { return null; }
+};
+const setDeleting = (uid: string | null): void => {
+  try {
+    if (uid) localStorage.setItem(DELETING, uid);
+    else localStorage.removeItem(DELETING);
+  } catch { /* storage unavailable */ }
+};
+/** A returning user's session is still being restored (Firebase loading or answering). */
+const restoring = (): boolean => !user && flagged() && !loadFailed;
 const setFlag = (on: boolean): void => {
   try {
     if (on) localStorage.setItem(FLAG, '1');
@@ -105,6 +121,17 @@ function onUser(u: CloudUser | null): void {
     notify();
     return;
   }
+  if (!deleting && deletingUid() === u.uid) {
+    // The app was closed while this account was being deleted. The cloud copy may be half
+    // gone, so never sync it again: sign out and let the person retry the delete.
+    stopEngine();
+    user = null;
+    setFlag(false);
+    notify();
+    toast(ACCOUNT_COPY.deleteFailed, 'warn', 6000);
+    void cloud?.signOut().then(() => setDeleting(null), () => { /* retried on the next restore */ });
+    return;
+  }
   const same = user?.uid === u.uid && engine;
   user = u;
   if (deleting) { notify(); return; } // never resume syncing mid-delete
@@ -151,7 +178,10 @@ export function initSync(): void {
 
 /** Detail for the menu's Account row. */
 export function accountDetail(): string {
-  if (!user) return flagged() && loadFailed ? 'Offline' : 'Sign in to sync';
+  if (!user) {
+    if (restoring()) return ACCOUNT_COPY.checking;
+    return flagged() && loadFailed ? 'Offline' : 'Sign in to sync';
+  }
   if (deleting) return 'Deleting…';
   switch (status) {
     case 'syncing': return 'Syncing…';
@@ -164,7 +194,7 @@ export function accountDetail(): string {
 function statusLine(s: SyncStatus): string {
   if (deleting) return 'Deleting…';
   switch (s) {
-    case 'synced': return 'Synced just now';
+    case 'synced': return ACCOUNT_COPY.upToDate;
     case 'offline': return "Offline. Changes will sync when you're back online.";
     case 'error': return "Couldn't sync. Tap Sync now to retry.";
     default: return 'Syncing…';
@@ -220,7 +250,7 @@ let openOne: Sheet | null = null;
 /** Opens the Account sheet (signed-out form or signed-in status). */
 export function openAccount(): void {
   if (openOne && !openOne.closed) return;
-  let mode: 'in' | 'out' | null = null;
+  let mode: 'in' | 'out' | 'checking' | null = null;
   let statusEl: HTMLElement | null = null;
   let emailEl: HTMLElement | null = null;
 
@@ -271,6 +301,9 @@ export function openAccount(): void {
     const busy = (on: boolean): void => { all.forEach((b) => { b.disabled = on; }); };
     const showErr = (msg: string): void => { err.textContent = msg; };
 
+    // An explicit sign-in is a fresh start: forget an interrupted delete for any account.
+    const fresh = (): void => { setDeleting(null); };
+
     const done = (): void => {
       setFlag(true);
       toast(ACCOUNT_COPY.signedIn, 'ok');
@@ -284,6 +317,7 @@ export function openAccount(): void {
       }
       // Synchronous call from the tap: Safari only allows popups opened directly by a gesture.
       const run = cloud.signInGoogle();
+      fresh();
       showErr('');
       busy(true);
       run.then(done, (e: unknown) => {
@@ -295,11 +329,12 @@ export function openAccount(): void {
     const emailAttempt = (kind: 'in' | 'up'): void => {
       const addr = email.value.trim();
       const pw = pass.value;
-      pass.value = ''; // never keep the password around
       if (!addr || !pw) {
         showErr('Enter your email and password.');
         return;
       }
+      pass.value = ''; // never keep the password around after a real attempt
+      fresh();
       showErr('');
       busy(true);
       ensureCloud()
@@ -397,10 +432,15 @@ export function openAccount(): void {
     const doDelete = async (): Promise<void> => {
       if (!cloud) return;
       deleting = true;
+      // Persist first: if iOS kills the app mid-delete, the next launch must neither resume
+      // the session (flag) nor sync this account again (marker), or it would recreate users/{uid}.
+      setFlag(false);
+      setDeleting(u.uid);
       stopEngine(); // first, so a pending write can't recreate users/{uid}
       notify();
       try {
         await cloud.deleteAccount();
+        setDeleting(null);
         deleting = false;
         user = null;
         setFlag(false);
@@ -413,12 +453,16 @@ export function openAccount(): void {
         setFlag(false);
         notify();
         toast(ACCOUNT_COPY.deleteFailed, 'warn', 6000);
-        try { await cloud.signOut(); } catch { /* flag is cleared; nothing resumes on launch */ }
+        try {
+          await cloud.signOut();
+          setDeleting(null);
+        } catch { /* flag is cleared and the marker stays: a restored session is signed out again */ }
       }
     };
 
     const reauthFailed = (e: unknown): void => {
-      showErr(errorText(e));
+      const msg = errorText(e);
+      showErr(u.provider === 'google' && standalone() ? `${msg} ${ACCOUNT_COPY.googleDeleteHint}` : msg);
       busy(false);
     };
 
@@ -474,8 +518,12 @@ export function openAccount(): void {
     view.replaceChildren(emailEl, statusEl, btns, err, reauth, quiet);
   };
 
+  const renderChecking = (): void => {
+    view.replaceChildren(el('p', 'backup-note acct-checking', ACCOUNT_COPY.checking));
+  };
+
   const render = (): void => {
-    const next = user ? 'in' : 'out';
+    const next = user ? 'in' : restoring() ? 'checking' : 'out';
     if (next === mode) {
       // Same view: only refresh the live bits, so typed text survives status changes.
       if (user && statusEl && emailEl) {
@@ -486,11 +534,9 @@ export function openAccount(): void {
     }
     mode = next;
     statusEl = emailEl = null;
-    if (user) {
-      renderIn(user);
-    } else {
-      renderOut();
-    }
+    if (user) renderIn(user);
+    else if (next === 'checking') renderChecking();
+    else renderOut();
     view.classList.remove('swap-in');
     void view.offsetWidth;
     view.classList.add('swap-in');
