@@ -199,6 +199,7 @@ describe('SyncEngine', () => {
     remote.online = false;
     vi.stubGlobal('navigator', { ...navigator, onLine: false });
     window.dispatchEvent(new Event('offline'));
+    remote.pushCache(doc([])); // Firestore notices it's offline
     expect(eng.status()).toBe('offline');
     store.add({ title: 'One', author: 'A', genre: 'Fiction' });
     let done = false;
@@ -224,6 +225,49 @@ describe('SyncEngine', () => {
     expect(remote.writes.length).toBe(1);
     expect(eng.status()).toBe('synced');
     expect(titles(remote.server as Library)).toEqual(['One', 'Two']);
+    eng.stop();
+  });
+
+  it('a brief offline blip with no snapshot: the edit made meanwhile is written on online', async () => {
+    vi.stubGlobal('navigator', { ...navigator, onLine: true });
+    const eng = new SyncEngine(store, remote);
+    eng.start();
+    remote.push(doc([book('a', 'Shared')]));
+    await flush();
+    window.dispatchEvent(new Event('offline'));
+    store.add({ title: 'Blip add', author: 'A', genre: 'Fiction' });
+    await eng.syncNow();
+    await flush();
+    expect(remote.writes.length).toBe(0);
+    window.dispatchEvent(new Event('online')); // no snapshot follows
+    await flush();
+    expect(remote.writes.length).toBe(1);
+    expect(titles(remote.server as Library)).toEqual(['Blip add', 'Shared']);
+    expect(eng.status()).toBe('synced');
+    // Writing keeps working afterwards.
+    store.add({ title: 'After', author: 'A', genre: 'Fiction' });
+    await eng.syncNow();
+    await flush();
+    expect(remote.writes.length).toBe(2);
+    eng.stop();
+  });
+
+  it('after a cache-only snapshot, online alone does not resume writes', async () => {
+    vi.stubGlobal('navigator', { ...navigator, onLine: true });
+    const eng = new SyncEngine(store, remote);
+    eng.start();
+    remote.push(doc([]));
+    await flush();
+    window.dispatchEvent(new Event('offline'));
+    remote.pushCache(doc([]));
+    store.add({ title: 'Wait', author: 'A', genre: 'Fiction' });
+    window.dispatchEvent(new Event('online'));
+    await eng.syncNow();
+    await flush();
+    expect(remote.writes.length).toBe(0);
+    remote.push(doc([]));
+    await flush();
+    expect(remote.writes.length).toBe(1);
     eng.stop();
   });
 
@@ -254,6 +298,7 @@ describe('SyncEngine', () => {
     remote.online = false;
     vi.stubGlobal('navigator', { ...navigator, onLine: false });
     window.dispatchEvent(new Event('offline'));
+    remote.pushCache(doc([book('a', 'Shared')])); // Firestore notices it's offline
     store.add({ title: 'Offline add', author: 'A', genre: 'Fiction' });
     await eng.syncNow();
     await flush();
