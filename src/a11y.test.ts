@@ -116,3 +116,11 @@ describe('scanner size', () => {
     expect(rule).toMatch(/height:\s*min\(/);
   });
 });
+
+describe('sheet backdrop', () => {
+  it('is dark enough that the page behind does not compete with the sheet (>= 0.8 black)', () => {
+    const rule = css.match(/\.sheet-back\s*\{[^}]*\}/)![0];
+    const a = Number(rule.match(/rgba\(0,\s*0,\s*0,\s*([\d.]+)\)/)![1]);
+    expect(a).toBeGreaterThanOrEqual(0.8);
+  });
+});

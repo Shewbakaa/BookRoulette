@@ -69,12 +69,13 @@ export function openSheet(opts: SheetOptions): Sheet {
   void sheetIn(panel, back).catch(() => {});
 
   // iOS keeps fixed elements on the layout viewport, so the keyboard covers the sheet's lower
-  // half. Pin the backdrop to the visible area instead; the sheet then sits on the keyboard.
+  // half. The backdrop stays full-screen; the panel pads its bottom by the keyboard height, so
+  // its content sits above the keyboard and its background runs down behind it (no gap).
   const vv = window.visualViewport;
   const fit = (): void => {
     if (!vv) return;
-    back.style.top = `${Math.round(vv.offsetTop)}px`;
-    back.style.height = `${Math.round(vv.height)}px`;
+    const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    panel.style.setProperty('--kb', `${kb}px`);
   };
   vv?.addEventListener('resize', fit);
   vv?.addEventListener('scroll', fit);

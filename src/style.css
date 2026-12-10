@@ -713,21 +713,24 @@ button { font: inherit; color: inherit; }
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.82);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
 }
 .sheet-back.out { pointer-events: none; }
 .sheet {
   width: min(520px, 100%);
   max-height: 90vh;
   max-height: 90dvh;
-  max-height: calc(100% - 12px); /* backdrop follows the visible area (keyboard up on iOS) */
+  max-height: calc(100% - 12px);
   display: flex;
   flex-direction: column;
   border-radius: 22px 22px 0 0;
   background: var(--card);
   border-top: 1px solid var(--line);
   box-shadow: 0 -24px 48px -24px #000;
-  padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+  /* --kb: keyboard height (drawer.ts); content sits above it, background runs behind it */
+  padding: 10px 0 calc(10px + max(env(safe-area-inset-bottom), var(--kb, 0px)));
   will-change: transform, opacity;
 }
 .sheet-grab {
