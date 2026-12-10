@@ -241,11 +241,11 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
     status.setAttribute('role', 'status');
     const list = el('div', 'add-results');
     const my = swap(searchBox(query), status, list, manualButton({ title: query }));
-    const found = await searchBooks(query);
+    const { books: found, googleOk } = await searchBooks(query);
     if (my !== token || sheet.closed) return; // user moved on
     if (!found.length) {
       status.className = 'add-note add-note-warn';
-      status.textContent = MSG.noResults;
+      status.textContent = googleOk ? MSG.noResults : MSG.searchUnavailable;
       return;
     }
     status.remove();

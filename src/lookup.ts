@@ -6,6 +6,15 @@ const https = (u?: string): string | undefined => (u ? u.replace(/^http:\/\//i, 
 
 export const LOOKUP_TIMEOUT_MS = 6000;
 
+/**
+ * Google Books API key (project bookroulette-7921c). Google no longer serves keyless requests.
+ * Not a secret: it is restricted to the Books API and to https://shewbakaa.github.io/*, so it
+ * only works from the live site (local dev falls back to Open Library).
+ */
+export const GOOGLE_BOOKS_KEY = 'AIzaSyCc0IlMa8dd7jK9HBvjfRWkqP6SGcyZ1Bo';
+const googleBooks = (query: string): string =>
+  `https://www.googleapis.com/books/v1/volumes?${query}&key=${GOOGLE_BOOKS_KEY}`;
+
 async function getJson(url: string, f: typeof fetch): Promise<any | null> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), LOOKUP_TIMEOUT_MS);
@@ -28,7 +37,7 @@ async function getJson(url: string, f: typeof fetch): Promise<any | null> {
 }
 
 async function fromGoogle(isbn: string, f: typeof fetch): Promise<BookInput | null> {
-  const data = await getJson(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`, f);
+  const data = await getJson(googleBooks(`q=isbn:${isbn}`), f);
   const v = data?.items?.[0]?.volumeInfo;
   if (!v?.title) return null;
   const thumb = https(v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail)?.replace('zoom=1', 'zoom=2');
@@ -82,11 +91,13 @@ function pickIsbn(ids: unknown): string | undefined {
 
 const dedupeKey = (b: BookInput): string => `${b.title}|${b.author}`.toLowerCase().replace(/\s+/g, ' ');
 
-async function searchGoogle(q: string, f: typeof fetch): Promise<BookInput[]> {
+/** null when Google Books could not be reached or refused the request. */
+async function searchGoogle(q: string, f: typeof fetch): Promise<BookInput[] | null> {
   const data = await getJson(
-    `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${SEARCH_LIMIT * 2}&printType=books`,
+    googleBooks(`q=${encodeURIComponent(q)}&maxResults=${SEARCH_LIMIT * 2}&printType=books`),
     f,
   );
+  if (!data) return null;
   const items: any[] = Array.isArray(data?.items) ? data.items : [];
   return items.flatMap((it) => {
     const v = it?.volumeInfo;
@@ -126,19 +137,29 @@ async function searchOpenLibrary(q: string, f: typeof fetch): Promise<BookInput[
   });
 }
 
+export interface SearchResult {
+  books: BookInput[];
+  /** False when Google Books could not be reached, so "no matches" may not mean the book doesn't exist. */
+  googleOk: boolean;
+}
+
 /**
  * Title/author search: Google Books first, Open Library if Google finds nothing.
- * Up to 8 results, one per title+author. Never throws; [] when nothing is found.
+ * Up to 8 results, one per title+author. Never throws.
  */
-export async function searchBooks(query: string, fetchFn: typeof fetch = fetch): Promise<BookInput[]> {
+export async function searchBooks(query: string, fetchFn: typeof fetch = fetch): Promise<SearchResult> {
   const q = query.trim().replace(/\s+/g, ' ');
-  if (!q) return [];
+  if (!q) return { books: [], googleOk: true };
+  let googleOk = false;
   try {
-    let found = await searchGoogle(q, fetchFn);
+    const google = await searchGoogle(q, fetchFn);
+    googleOk = google !== null;
+    let found = google ?? [];
     if (!found.length) found = await searchOpenLibrary(q, fetchFn);
     const seen = new Set<string>();
-    return found.filter((b) => !seen.has(dedupeKey(b)) && !!seen.add(dedupeKey(b))).slice(0, SEARCH_LIMIT);
+    const books = found.filter((b) => !seen.has(dedupeKey(b)) && !!seen.add(dedupeKey(b))).slice(0, SEARCH_LIMIT);
+    return { books, googleOk };
   } catch {
-    return [];
+    return { books: [], googleOk };
   }
 }

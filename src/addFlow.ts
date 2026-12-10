@@ -10,6 +10,7 @@ export const MSG = {
   manual: 'Add a book',
   searching: 'Searching…',
   noResults: 'No matches. Try other words or add it manually',
+  searchUnavailable: 'Couldn\u2019t reach Google Books, so this may be missing. Try again in a moment, or add it manually',
   searchHint: 'ISBN, title or author',
 } as const;
 
