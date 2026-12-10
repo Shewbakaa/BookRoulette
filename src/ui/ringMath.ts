@@ -87,7 +87,10 @@ export function readableText(hex: string): '#21170a' | '#efe4cf' {
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   };
   const L = 0.2126 * lin((v >> 16) & 255) + 0.7152 * lin((v >> 8) & 255) + 0.0722 * lin(v & 255);
-  return L > 0.4 ? '#21170a' : '#efe4cf';
+  // Whichever ink contrasts more (dark ink L≈0.009, light ink L≈0.77): never a mid-tone mismatch.
+  const onDark = (0.77 + 0.05) / (L + 0.05);
+  const onLight = (L + 0.05) / (0.0094 + 0.05);
+  return onLight > onDark ? '#21170a' : '#efe4cf';
 }
 
 const OLD_PALETTE = ['#e6194b', '#f58231', '#ffe119', '#3cb44b', '#42d4f4', '#4363d8', '#911eb4', '#f032e6'];

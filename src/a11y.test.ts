@@ -53,3 +53,51 @@ describe('Readable sizes', () => {
     expect(tooSmall).toEqual([]);
   });
 });
+
+// Second pass, from the independent AAA review.
+const rule = (selector: string): string => {
+  const i = css.indexOf(`${selector} {`);
+  if (i < 0) throw new Error(`rule ${selector} not found`);
+  return css.slice(i, css.indexOf('}', i));
+};
+
+describe('AAA review fixes', () => {
+  it('readable text is never faded with opacity (zero-count genres, cover author)', () => {
+    expect(rule('.gf-option.zero:not(.on)')).not.toMatch(/opacity/);
+    expect(rule('.bc-author')).not.toMatch(/opacity/);
+  });
+
+  it('the "breathing" status text never fades below 0.85 opacity', () => {
+    const kf = css.slice(css.indexOf('@keyframes breathe'), css.indexOf('}', css.indexOf('@keyframes breathe')) + 1);
+    const ops = [...kf.matchAll(/opacity:\s*([\d.]+)/g)].map((m) => Number(m[1]));
+    expect(Math.min(...ops)).toBeGreaterThanOrEqual(0.85);
+  });
+
+  it('readableText always picks the ink with 7:1 or better, even for colours outside the palette', () => {
+    for (const c of ['#8a8a8a', '#777777', '#a07a2a', '#c0c0c0', '#e6194b', '#ffe119']) {
+      const best = Math.max(contrast('#21170a', c), contrast('#efe4cf', c));
+      expect(contrast(readableText(c), c), c).toBeCloseTo(best, 5);
+    }
+  });
+
+  it('focus outlines are at least 2px and never drawn inside the target', () => {
+    const outlines = [...css.matchAll(/:focus(?:-visible|-within)?[^{]*\{[^}]*outline:\s*(\d+)px/g)].map((m) => Number(m[1]));
+    expect(outlines.length).toBeGreaterThan(5);
+    expect(outlines.filter((px) => px < 2)).toEqual([]);
+    expect(css).not.toMatch(/outline-offset:\s*-/);
+  });
+
+  it('text fields have a visible focus state and a ≥3:1 underline', () => {
+    expect(rule('.bf-input:focus')).not.toMatch(/outline:\s*none/);
+    for (const bg of [surfaces.card, surfaces['bg-1']]) {
+      expect(contrast(token('field-line'), bg)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('multi-line copy uses line-height ≥ 1.5', () => {
+    for (const sel of ['.backup-note', '.acct-privacy', '.list-empty', '.add-note', '.prompt-msg']) {
+      const lh = /line-height:\s*([\d.]+)/.exec(rule(sel));
+      expect(lh && Number(lh[1]), sel).toBeGreaterThanOrEqual(1.5);
+    }
+  });
+});

@@ -32,7 +32,7 @@ const POINTER_SVG = `
        style="left: calc(50% - 11px); transform-origin: 50% 4px">
     <defs>
       <linearGradient id="car-ptr-brass" x1="0" x2="1">
-        <stop offset="0" stop-color="#f0c876"/><stop offset=".55" stop-color="#c8963c"/><stop offset="1" stop-color="#7a531a"/>
+        <stop offset="0" stop-color="#f0c876"/><stop offset=".55" stop-color="#c8963c"/><stop offset="1" stop-color="#b88a3a"/>
       </linearGradient>
     </defs>
     <circle cx="11" cy="5" r="4" fill="#6d4c17"/>

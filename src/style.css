@@ -5,6 +5,7 @@
   --bg-2: #3b3226;
   --card: #241f18;
   --line: #3d3427;
+  --field-line: #8a7656; /* input/select underlines, 3:1 or better (WCAG 1.4.11) */
   --ink: #efe4cf;
   --muted: #d4c6a6;
   --dim: #d0c3a3;
@@ -57,6 +58,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- screen layout ---------- */
 .screen {
+  overflow-y: auto; /* reachable at 200% zoom or on very short screens */
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -102,7 +104,7 @@ button { font: inherit; color: inherit; }
   gap: 10px;
   padding: 10px 2px;
   border: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--field-line);
   background: none;
   color: var(--ink);
   font: 400 16px/1.2 var(--sans);
@@ -121,7 +123,7 @@ button { font: inherit; color: inherit; }
 .gf-trigger.active, .gf-trigger.open { border-bottom-color: var(--brass); }
 .gf-chev { align-self: center; color: var(--brass); transition: transform 0.2s ease; }
 .gf-trigger.open .gf-chev { transform: rotate(180deg); }
-.gf-trigger:focus-visible { outline: 1px solid var(--brass); outline-offset: 2px; }
+.gf-trigger:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .gf.disabled .gf-trigger { opacity: 0.45; cursor: default; }
 
 .gf-panel {
@@ -179,8 +181,10 @@ button { font: inherit; color: inherit; }
 }
 .gf-option.on { color: var(--ink); }
 .gf-option.on .gf-box { background: var(--brass); border-color: var(--brass); color: var(--brass-ink, #21170a); }
-.gf-option input:focus-visible + .gf-box { outline: 1px solid var(--brass); outline-offset: 2px; }
-.gf-option.zero:not(.on) { opacity: 0.55; }
+/* whole 44px row shows focus, not just the box */
+.gf-option:has(input:focus-visible) { outline: 2px solid var(--brass); outline-offset: 0; }
+.gf-option input:focus-visible + .gf-box { outline: 2px solid var(--brass); outline-offset: 2px; }
+.gf-option.zero:not(.on) { font-style: italic; color: var(--dim); } /* no opacity: text keeps 7:1 */
 .gf-name { flex: 1; }
 .gf-count { font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
 
@@ -225,7 +229,6 @@ button { font: inherit; color: inherit; }
   font-size: 13px;
   font-weight: 400;
   letter-spacing: 0.05em;
-  opacity: 0.85;
 }
 .bc-img {
   position: absolute;
@@ -239,7 +242,7 @@ button { font: inherit; color: inherit; }
 .carousel {
   position: relative;
   flex: 1 1 auto;
-  min-height: 300px;
+  min-height: min(300px, 34svh); /* short phones: Spin must stay on screen (WCAG 1.4.10) */
   display: grid;
   overflow: hidden;
 }
@@ -372,7 +375,7 @@ button { font: inherit; color: inherit; }
   border: 1px solid #5a4b35;
   color: var(--brass);
 }
-.add-btn:focus-visible .add-btn-ring { outline: 1px solid var(--brass); outline-offset: 2px; }
+.add-btn:focus-visible .add-btn-ring { outline: 2px solid var(--brass); outline-offset: 2px; }
 .add-btn.disabled { opacity: 0.4; cursor: default; }
 .spin-btn {
   width: 92px;
@@ -393,7 +396,7 @@ button { font: inherit; color: inherit; }
   /* no transform transition / :active scale: pressSpring (Motion) owns the transform */
   transition: opacity 0.25s ease, filter 0.25s ease;
 }
-.spin-btn:focus-visible { outline: 1px solid var(--brass); outline-offset: 4px; }
+.spin-btn:focus-visible { outline: 2px solid var(--brass); outline-offset: 4px; }
 .spin-btn:disabled { cursor: default; opacity: 0.4; filter: saturate(0.35); }
 .spin-btn.busy:disabled { opacity: 0.7; filter: saturate(0.7); }
 .pool-note {
@@ -605,7 +608,7 @@ button { font: inherit; color: inherit; }
   font-family: var(--serif);
   font-size: 23px;
   font-weight: 400;
-  line-height: 1.2;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .prompt-msg em { font-style: italic; color: var(--ink); }
@@ -673,7 +676,7 @@ button { font: inherit; color: inherit; }
   min-height: 44px; /* WCAG 2.5.5 AAA target size */
 }
 .rb-act:active:not(:disabled) { opacity: 0.6; }
-.rb-act:focus-visible { outline: 1px solid var(--brass); outline-offset: 2px; border-radius: 2px; }
+.rb-act:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; border-radius: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
   .cele, .prompt-back, .toast { animation: fade-in 0.15s ease; }
@@ -698,7 +701,7 @@ button { font: inherit; color: inherit; }
   cursor: pointer;
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
-.menu-btn:focus-visible { outline: 1px solid var(--brass); outline-offset: 3px; }
+.menu-btn:focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; }
 .menu-btn.open { border-color: var(--brass); }
 .mb-glyph { display: block; }
 
@@ -768,7 +771,7 @@ button { font: inherit; color: inherit; }
 }
 .sheet-x svg { display: block; }
 .sheet-x:active { color: var(--muted); }
-.sheet-x:focus-visible { outline: 1px solid var(--brass); outline-offset: -8px; }
+.sheet-x:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .sheet-body {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -798,7 +801,7 @@ button { font: inherit; color: inherit; }
   transition: opacity 0.15s ease;
 }
 .drawer-item:active { opacity: 0.6; }
-.drawer-item:focus-visible { outline: 1px solid var(--brass); outline-offset: -1px; }
+.drawer-item:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .di-label { flex: 1; min-width: 0; }
 .di-detail { flex: none; font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .di-detail.di-action { font-size: 15px; color: var(--brass); }
@@ -853,13 +856,13 @@ button { font: inherit; color: inherit; }
   font-family: var(--serif);
   font-size: 18px;
   font-style: italic;
-  line-height: 1.3;
+  line-height: 1.5;
   color: var(--muted);
 }
 .add-manual { display: block; margin: 0 auto; }
 .add-photo { display: block; width: fit-content; margin: 0 auto 18px; position: relative; cursor: pointer; }
 .add-photo-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.add-photo:focus-within { outline: 1px solid var(--brass); outline-offset: 2px; }
+.add-photo:focus-within { outline: 2px solid var(--brass); outline-offset: 2px; }
 .add-rescan { display: block; margin: 6px auto 0; }
 
 /* search: ISBN, title or author */
@@ -913,7 +916,7 @@ button { font: inherit; color: inherit; }
   color: var(--brass);
 }
 .add-result:active { opacity: 0.7; }
-.add-result:focus-visible { outline: 1px solid var(--brass); outline-offset: 2px; }
+.add-result:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .add-searching { animation: none; } }
 .add-row { display: flex; gap: 10px; margin-top: 22px; }
 .add-row .btn { flex: 1; white-space: nowrap; padding-left: 12px; padding-right: 12px; }
@@ -978,7 +981,7 @@ button { font: inherit; color: inherit; }
   animation: breathe 2.4s ease-in-out infinite;
 }
 .scan-cam.live .scan-starting { display: none; }
-@keyframes breathe { 50% { opacity: 0.45; } }
+@keyframes breathe { 50% { opacity: 0.85; } } /* text stays at 7:1 or better while it breathes */
 
 /* looking up: a muted cover-shaped placeholder that breathes */
 .add-looking {
@@ -1051,7 +1054,7 @@ button { font: inherit; color: inherit; }
   padding: 10px 0 11px;
   min-height: 44px; /* WCAG 2.5.5 AAA target size */
   border: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--field-line);
   border-radius: 0;
   background: transparent;
   color: var(--ink);
@@ -1064,7 +1067,7 @@ button { font: inherit; color: inherit; }
   transition: border-color 0.2s ease;
 }
 .bf-input::placeholder { color: var(--dim); opacity: 1; }
-.bf-input:focus { outline: none; border-bottom-color: var(--brass); }
+.bf-input:focus { outline: 2px solid var(--brass); outline-offset: 2px; border-bottom-color: var(--brass); }
 .bf-input-title { font-family: var(--serif); font-size: 23px; line-height: 1.15; padding-bottom: 5px; }
 .bf-input.bad { border-bottom-color: var(--warn); animation: shake 0.35s ease; }
 @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
@@ -1136,7 +1139,7 @@ button { font: inherit; color: inherit; }
   transition: opacity 0.15s ease;
 }
 .text-act:active { opacity: 0.6; }
-.text-act:focus-visible { outline: 1px solid var(--brass); outline-offset: 2px; border-radius: 2px; }
+.text-act:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; border-radius: 2px; }
 
 /* ---------- library / finished / backup ---------- */
 .sheet-list .sheet-body { display: flex; flex-direction: column; gap: 6px; min-height: 160px; }
@@ -1177,14 +1180,14 @@ button { font: inherit; color: inherit; }
   font-family: var(--serif);
   font-size: 20px;
   font-style: italic;
-  line-height: 1.3;
+  line-height: 1.5;
   color: var(--muted);
 }
 .backup-note {
   margin: 0 0 22px;
   font-family: var(--serif);
   font-size: 19px;
-  line-height: 1.35;
+  line-height: 1.5;
   color: var(--muted);
 }
 .backup-btns { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding-bottom: 8px; }
@@ -1237,7 +1240,7 @@ button { font: inherit; color: inherit; }
   padding-top: 14px;
   border-top: 1px solid var(--line);
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--dim);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1247,3 +1250,12 @@ button { font: inherit; color: inherit; }
 .acct-create-gap { margin-top: 12px; }
 .acct-confirm-title { margin: 0 0 4px; font-family: var(--serif); font-size: 21px; color: var(--ink); }
 .acct-confirm-cancel { align-self: center; }
+
+/* Short phones (iPhone SE in Safari, or zoomed in): smaller covers and tighter chrome so Spin,
+   Scan and Search stay on screen. */
+@media (max-height: 600px) {
+  :root { --card-w: min(62vw, 26svh, 260px); --card-h: calc(var(--card-w) * 1.5); }
+  .screen.has-reading { --card-w: min(62vw, 18svh, 260px); --card-h: calc(var(--card-w) * 1.5); }
+  .top { padding-top: 10px; min-height: 52px; }
+  .controls { gap: 6px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+}
