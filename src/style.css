@@ -340,6 +340,35 @@ button { font: inherit; color: inherit; }
   align-items: center;
   gap: 12px;
 }
+/* Scan and Search flank Spin: small, brass-outlined, never louder than Spin. */
+.controls-row { display: flex; align-items: center; justify-content: center; gap: 26px; }
+.add-slot { width: 52px; display: flex; justify-content: center; }
+.add-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 400 10px var(--sans);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+.add-btn-ring {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #2a241c;
+  border: 1px solid #5a4b35;
+  color: var(--brass);
+}
+.add-btn:focus-visible .add-btn-ring { outline: 1px solid var(--brass); outline-offset: 2px; }
+.add-btn.disabled { opacity: 0.4; cursor: default; }
 .spin-btn {
   width: 92px;
   height: 92px;

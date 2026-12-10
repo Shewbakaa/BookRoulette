@@ -16,6 +16,7 @@ import { pressSpring, reducedMotion } from './ui/fx';
 import { needsSwap, swapMessage } from './reading';
 import { createDrawer } from './ui/drawer';
 import { openAddBook } from './ui/addBook';
+import { createAddButtons } from './ui/addButtons';
 import { openLibrary } from './ui/library';
 import { openFinished } from './ui/finished';
 import { openBackup, importBackup } from './ui/backup';
@@ -63,7 +64,11 @@ app.innerHTML = `
     <section id="reading-slot" class="reading-slot" aria-live="polite"></section>
     <section id="carousel" aria-label="Book roulette"></section>
     <footer class="controls">
-      <button id="spin" class="spin-btn" type="button"><span>Spin</span></button>
+      <div class="controls-row">
+        <div id="scan-slot" class="add-slot"></div>
+        <button id="spin" class="spin-btn" type="button"><span>Spin</span></button>
+        <div id="search-slot" class="add-slot"></div>
+      </div>
       <p id="pool-note" class="pool-note"></p>
     </footer>
   </main>`;
@@ -71,6 +76,11 @@ app.innerHTML = `
 const spinBtn = app.querySelector<HTMLButtonElement>('#spin')!;
 const poolNote = app.querySelector<HTMLParagraphElement>('#pool-note')!;
 pressSpring(spinBtn);
+const addButtons = createAddButtons(
+  app.querySelector<HTMLElement>('#scan-slot')!,
+  app.querySelector<HTMLElement>('#search-slot')!,
+  { onScan: () => { openAddBook(); }, onSearch: () => { openAddBook({ start: 'search' }); } },
+);
 const carousel = createCarousel(app.querySelector<HTMLElement>('#carousel')!);
 let genres = new Set<string>();
 let spinning = false;
@@ -84,6 +94,7 @@ const filter = createFilter(app.querySelector<HTMLElement>('#filter')!, (g) => {
 function updateButton(poolSize: number): void {
   spinBtn.disabled = spinning || celebrating || poolSize === 0;
   filter.setDisabled(spinning || celebrating);
+  addButtons.setDisabled(spinning || celebrating);
   spinBtn.classList.toggle('busy', spinning || celebrating);
   poolNote.textContent = poolSize === 0 ? '' : `${poolSize} unread on the shelf`;
 }
@@ -167,7 +178,6 @@ renderReadingBanner(readingSlot, store.current());
 // Menu drawer.
 const countOf = (status: Book['status']): number => store.books().filter((b) => b.status === status).length;
 const drawer = createDrawer([
-  { label: 'Add a book', detail: 'Scan \u2197\uFE0E', action: true, open: () => { openAddBook(); } },
   { label: 'Library', detail: () => `${countOf('unread')} unread`, open: () => openLibrary() },
   { label: 'Finished', detail: () => `${countOf('finished')} read`, open: () => openFinished() },
   { label: 'Backup', detail: 'Export · Import', open: () => openBackup() },
