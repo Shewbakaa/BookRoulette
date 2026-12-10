@@ -68,6 +68,17 @@ export function openSheet(opts: SheetOptions): Sheet {
   document.body.append(back);
   void sheetIn(panel, back).catch(() => {});
 
+  // iOS keeps fixed elements on the layout viewport, so the keyboard covers the sheet's lower
+  // half. Pin the backdrop to the visible area instead; the sheet then sits on the keyboard.
+  const vv = window.visualViewport;
+  const fit = (): void => {
+    if (!vv) return;
+    back.style.top = `${Math.round(vv.offsetTop)}px`;
+    back.style.height = `${Math.round(vv.height)}px`;
+  };
+  vv?.addEventListener('resize', fit);
+  vv?.addEventListener('scroll', fit);
+
   let closed = false;
   let gone: Promise<void> | null = null;
   const onKey = (e: KeyboardEvent): void => {
@@ -86,6 +97,8 @@ export function openSheet(opts: SheetOptions): Sheet {
       if (gone) return gone;
       closed = true;
       document.removeEventListener('keydown', onKey);
+      vv?.removeEventListener('resize', fit);
+      vv?.removeEventListener('scroll', fit);
       const i = openSheets.indexOf(sheet);
       if (i >= 0) openSheets.splice(i, 1);
       back.classList.add('out'); // taps fall through while it leaves

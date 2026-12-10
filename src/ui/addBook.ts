@@ -15,6 +15,8 @@ interface Flow {
   handle(raw: string): Promise<void>;
   /** Switches to the search view (search box focused, camera off). */
   showSearch(): void;
+  /** Switches to the camera view, unless it is already showing. */
+  showScan(): void;
 }
 
 let current: Flow | null = null;
@@ -67,11 +69,13 @@ export function openAddBook(opts: { isbn?: string; start?: 'scan' | 'search' } =
   if (current && !current.sheet.closed) {
     if (opts.isbn) void current.handle(opts.isbn);
     else if (opts.start === 'search') current.showSearch();
+    else current.showScan();
     return current;
   }
 
   let stopCam: (() => Promise<void>) | null = null;
   let token = 0; // bumps on every view change, so stale async work is dropped
+  let scanning = false; // the camera view is showing
   const release = (): void => {
     const s = stopCam;
     stopCam = null;
@@ -89,7 +93,7 @@ export function openAddBook(opts: { isbn?: string; start?: 'scan' | 'search' } =
   const swap = (...nodes: Node[]): number => {
     token++;
     release();
-   
+    scanning = false;
     view.classList.remove('swap-in');
     void view.offsetWidth;
     view.classList.add('swap-in');
@@ -319,6 +323,7 @@ export function openAddBook(opts: { isbn?: string; start?: 'scan' | 'search' } =
     const hint = el('p', 'add-hint', 'Hold about a hand’s length from the barcode');
     const or = el('p', 'add-or', 'Won’t scan? Search instead');
     const my = swap(cam, hint, photoButton(), or, searchBox(), manualButton({}, 'Add it manually'));
+    scanning = true;
 
     startScanner(viewport, (isbn) => { void handle(isbn); })
       .then((stop) => {
@@ -336,7 +341,7 @@ export function openAddBook(opts: { isbn?: string; start?: 'scan' | 'search' } =
       });
   };
 
-  current = { sheet, handle, showSearch };
+  current = { sheet, handle, showSearch, showScan: () => { if (!scanning) showScan(); } };
   if (opts.isbn) void handle(opts.isbn).then(() => {
     // An invalid test code leaves an empty view: fall back to manual entry.
     if (!view.hasChildNodes() && !sheet.closed) showForm({}, MSG.manual);

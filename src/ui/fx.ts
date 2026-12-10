@@ -14,6 +14,7 @@ const rand = (min: number, max: number): number => min + Math.random() * (max - 
 export function pressSpring(el: HTMLElement): () => void {
   if (reducedMotion()) return () => {};
   const down = (): void => {
+    if (el.closest('[aria-disabled="true"], :disabled')) return; // no bounce on a dead button
     animate(el, { scale: 0.94 }, { type: 'spring', stiffness: 700, damping: 32 });
   };
   const up = (): void => {

@@ -120,6 +120,20 @@ describe('pressSpring', () => {
   });
 });
 
+describe('pressSpring when disabled', () => {
+  it('does not spring while the button is aria-disabled', () => {
+    setReduced(false);
+    const b = document.createElement('button');
+    const ring = document.createElement('span');
+    b.append(ring);
+    b.setAttribute('aria-disabled', 'true');
+    pressSpring(ring);
+    vi.mocked(animate).mockClear();
+    ring.dispatchEvent(new Event('pointerdown'));
+    expect(animate).not.toHaveBeenCalled();
+  });
+});
+
 describe('revealList', () => {
   it('just shows items under reduced motion', () => {
     setReduced(true);

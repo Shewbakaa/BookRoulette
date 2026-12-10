@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ringRadius, frontIndex, facing, angleFromMatrix, readableText, clothColor, tileRing, frontScale, frontLift, slotDistance } from './ringMath';
+import { ringRadius, frontIndex, facing, angleFromMatrix, readableText, clothColor, tileRing, frontScale, frontLift, slotDistance , frontPose } from './ringMath';
 import { spinTargetAngle } from '../pick';
 
 describe('ringRadius', () => {
@@ -113,5 +113,18 @@ describe('larger, lifted front cover', () => {
     const seg = (2 * Math.PI) / n;
     const neighbourInnerEdgeZ = r * Math.cos(seg) + (w / 2) * Math.sin(seg); // neighbour is not lifted at rest
     expect(r + frontLift(0, w)).toBeGreaterThan(neighbourInnerEdgeZ + 8);
+  });
+});
+
+describe('frontPose', () => {
+  it('rounds finely (<=0.05px lift, <=0.0005 scale), so the front cover never moves in visible steps', () => {
+    for (let d = 0; d <= 1; d += 0.0037) {
+      const p = frontPose(d, 260);
+      expect(Math.abs(p.lift - frontLift(d, 260))).toBeLessThanOrEqual(0.05);
+      expect(Math.abs(p.scale - frontScale(d))).toBeLessThanOrEqual(0.0005);
+    }
+  });
+  it('matches frontScale and frontLift at the front', () => {
+    expect(frontPose(0, 200)).toEqual({ scale: frontScale(0), lift: frontLift(0, 200) });
   });
 });

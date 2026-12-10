@@ -50,4 +50,18 @@ describe('openAddBook({ start: "search" })', () => {
     open();
     expect(startScanner).toHaveBeenCalledTimes(1);
   });
+
+  it('Scan switches an open search sheet back to the camera', () => {
+    open({ start: 'search' });
+    open();
+    expect(document.querySelectorAll('.sheet-add').length).toBe(1);
+    expect(document.querySelector('.sheet-add')!.textContent).toContain('Scan a book');
+    expect(startScanner).toHaveBeenCalledTimes(1);
+  });
+
+  it('Scan on an already-scanning sheet does not restart the camera', () => {
+    open();
+    open();
+    expect(startScanner).toHaveBeenCalledTimes(1);
+  });
 });

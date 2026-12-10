@@ -3,7 +3,7 @@ import type { Book } from '../types';
 import { spinTargetAngle } from '../pick';
 import { sound } from '../sound';
 import { bookCard } from './bookCard';
-import { angleFromMatrix, facing, frontIndex, frontLift, frontScale, ringRadius, slotDistance, tileRing } from './ringMath';
+import { angleFromMatrix, facing, frontIndex, frontPose, ringRadius, slotDistance, tileRing } from './ringMath';
 import { reducedMotion } from './fx';
 
 export interface Carousel {
@@ -43,7 +43,7 @@ const POINTER_SVG = `
 const keyOf = (books: Book[]): string =>
   books.map((b) => `${b.id}|${b.title}|${b.author}|${b.coverUrl ?? ''}|${b.color}`).join(';');
 
-interface Slot { el: HTMLElement; face: HTMLElement; shade: HTMLElement; book: Book; lastShade: number; base: string; lastScale: number }
+interface Slot { el: HTMLElement; face: HTMLElement; shade: HTMLElement; book: Book; lastShade: number; base: string; lastPose: number }
 
 /**
  * 3D ring of book cards. Only transform/opacity are animated:
@@ -92,10 +92,11 @@ export function createCarousel(root: HTMLElement): Carousel {
       if (v !== s.lastShade) { s.lastShade = v; s.shade.style.opacity = String(v); }
       // Whichever cover faces front is drawn a little bigger, overlapping its neighbours.
       const d = slotDistance(deg, i, n);
-      const sc = Math.round(frontScale(d) * 200) / 200;
-      if (sc !== s.lastScale) {
-        s.lastScale = sc;
-        s.el.style.transform = `${s.base} translateZ(${Math.round(frontLift(d, builtW))}px) scale(${sc})`;
+      const { scale, lift } = frontPose(d, builtW);
+      const key = scale * 1e4 + lift; // one number so an unchanged pose skips the style write
+      if (key !== s.lastPose) {
+        s.lastPose = key;
+        s.el.style.transform = `${s.base} translateZ(${lift}px) scale(${scale})`;
       }
     }
   };
@@ -127,7 +128,7 @@ export function createCarousel(root: HTMLElement): Carousel {
       const { face, shade } = makeFace(book);
       el.append(face);
       ring.append(el);
-      return { el, face, shade, book, lastShade: -1, base, lastScale: 1 };
+      return { el, face, shade, book, lastShade: -1, base, lastPose: -1 };
     });
     // Pull the ring back by its radius so the front card sits at natural size; tilt to look down on it.
     // Tilt about the front cover, not the ring's centre: pivoting at the centre drops the front
@@ -185,7 +186,7 @@ export function createCarousel(root: HTMLElement): Carousel {
       s.shade = faces[i].shade;
       s.book = books[i];
       s.lastShade = -1;
-      s.lastScale = -1;
+      s.lastPose = -1;
     });
     shownKey = keyOf(books);
   };

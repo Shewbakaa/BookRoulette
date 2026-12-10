@@ -255,9 +255,9 @@ button { font: inherit; color: inherit; }
 /* soft elliptical floor shadow under the ring (blurred solid, no gradient) */
 .car-floor {
   position: absolute;
-  left: calc(50% - 120px);
+  left: calc(50% - var(--card-w) * 0.46);
   top: calc(50% + var(--card-h) * 0.6 - 12px); /* centred just under the front cover's foot */
-  width: 240px;
+  width: calc(var(--card-w) * 0.92);
   height: 30px;
   border-radius: 50%;
   background: #000;
@@ -269,9 +269,9 @@ button { font: inherit; color: inherit; }
 /* Brass flapper. Centered with `left` (inline) — never a translate, Motion owns its transform. */
 .car-pointer {
   position: absolute;
-  /* The ring's tilt drops the front cover's top edge to ≈ 50% - .372·card-h; the wedge tip
-     (y = 25 of 26) rests 2px above it, as in the mockup. */
-  top: calc(50% - var(--card-h) * 0.372 - 27px);
+  /* First-frame guess only: carousel.ts measures the front cover and sets `top` (the edge
+     lands between .40 and .56 card-h above centre, depending on perspective and screen). */
+  top: calc(50% - var(--card-h) * 0.5 - 27px);
   width: 22px;
   height: 26px;
   overflow: visible;
@@ -720,6 +720,7 @@ button { font: inherit; color: inherit; }
   width: min(520px, 100%);
   max-height: 90vh;
   max-height: 90dvh;
+  max-height: calc(100% - 12px); /* backdrop follows the visible area (keyboard up on iOS) */
   display: flex;
   flex-direction: column;
   border-radius: 22px 22px 0 0;

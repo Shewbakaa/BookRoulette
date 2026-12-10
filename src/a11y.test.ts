@@ -101,3 +101,11 @@ describe('AAA review fixes', () => {
     }
   });
 });
+
+describe('layout scales with the cover', () => {
+  it('floor shadow width follows --card-w (no fixed 240px)', () => {
+    const rule = css.match(/\.car-floor\s*\{[^}]*\}/)![0];
+    expect(rule).toMatch(/width:\s*calc\(var\(--card-w\)/);
+    expect(rule).not.toMatch(/240px/);
+  });
+});

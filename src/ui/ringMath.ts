@@ -72,6 +72,17 @@ export function frontLift(slots: number, cardW: number): number {
   return FRONT_LIFT * cardW * k * k;
 }
 
+/**
+ * Scale and lift together, rounded finely (1/1000 scale, 0.1px lift) so the front cover
+ * grows and comes forward smoothly instead of in visible steps.
+ */
+export function frontPose(slots: number, cardW: number): { scale: number; lift: number } {
+  return {
+    scale: Math.round(frontScale(slots) * 1000) / 1000,
+    lift: Math.round(frontLift(slots, cardW) * 10) / 10,
+  };
+}
+
 /** Rotation angle (deg) encoded in a CSS rotateY matrix (m11 = cos, m13 = -sin). */
 export function angleFromMatrix(m11: number, m13: number): number {
   return (Math.atan2(-m13, m11) * 180) / Math.PI;
