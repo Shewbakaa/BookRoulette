@@ -13,6 +13,8 @@ interface Flow {
   sheet: Sheet;
   /** Runs a code exactly as if the camera had read it. */
   handle(raw: string): Promise<void>;
+  /** Switches to the search view (search box focused, camera off). */
+  showSearch(): void;
 }
 
 let current: Flow | null = null;
@@ -57,10 +59,14 @@ function flyToRing(from: Element | null, book: Book): void {
   window.setTimeout(() => card.remove(), 1400);
 }
 
-/** Opens the Add book sheet. With `isbn`, skips the camera and handles that code directly. */
-export function openAddBook(opts: { isbn?: string } = {}): Flow {
+/**
+ * Opens the Add book sheet. With `isbn`, skips the camera and handles that code directly.
+ * `start: 'search'` opens on the search box (keyboard up) instead of the camera.
+ */
+export function openAddBook(opts: { isbn?: string; start?: 'scan' | 'search' } = {}): Flow {
   if (current && !current.sheet.closed) {
     if (opts.isbn) void current.handle(opts.isbn);
+    else if (opts.start === 'search') current.showSearch();
     return current;
   }
 
@@ -287,6 +293,17 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
     );
   };
 
+  /** Search-first view: focused box, plus photo, scan and manual fallbacks. Camera stays off. */
+  const showSearch = (): void => {
+    sheet.setTitle('Find a book');
+    const box = searchBox();
+    const scan = btn('btn-tertiary add-rescan', 'Scan instead');
+    scan.addEventListener('click', () => showScan());
+    swap(box, photoButton(), scan, manualButton({}, 'Add it manually'));
+    // Synchronously, inside the tap that opened the sheet, so iOS raises the keyboard.
+    box.querySelector<HTMLInputElement>('input[name="q"]')?.focus({ preventScroll: true });
+  };
+
   const showScan = (): void => {
     sheet.setTitle('Scan a book');
     const cam = el('div', 'scan-cam');
@@ -319,11 +336,12 @@ export function openAddBook(opts: { isbn?: string } = {}): Flow {
       });
   };
 
-  current = { sheet, handle };
+  current = { sheet, handle, showSearch };
   if (opts.isbn) void handle(opts.isbn).then(() => {
     // An invalid test code leaves an empty view: fall back to manual entry.
     if (!view.hasChildNodes() && !sheet.closed) showForm({}, MSG.manual);
   });
+  else if (opts.start === 'search') showSearch();
   else showScan();
   return current;
 }
