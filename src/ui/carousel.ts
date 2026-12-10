@@ -3,7 +3,7 @@ import type { Book } from '../types';
 import { spinTargetAngle } from '../pick';
 import { sound } from '../sound';
 import { bookCard } from './bookCard';
-import { angleFromMatrix, facing, frontIndex, ringRadius, tileRing } from './ringMath';
+import { angleFromMatrix, facing, frontIndex, frontLift, frontScale, ringRadius, tileRing } from './ringMath';
 import { reducedMotion } from './fx';
 
 export interface Carousel {
@@ -43,7 +43,7 @@ const POINTER_SVG = `
 const keyOf = (books: Book[]): string =>
   books.map((b) => `${b.id}|${b.title}|${b.author}|${b.coverUrl ?? ''}|${b.color}`).join(';');
 
-interface Slot { el: HTMLElement; face: HTMLElement; shade: HTMLElement; book: Book; lastShade: number }
+interface Slot { el: HTMLElement; face: HTMLElement; shade: HTMLElement; book: Book; lastShade: number; base: string; lastScale: number }
 
 /**
  * 3D ring of book cards. Only transform/opacity are animated:
@@ -87,8 +87,15 @@ export function createCarousel(root: HTMLElement): Carousel {
     for (let i = 0; i < n; i++) {
       const s = slots[i];
       // sqrt curve: neighbours already sit noticeably out of the lamplight; full SHADE_MAX by ~70°.
-      const v = Math.round(Math.sqrt(Math.min(1, facing(deg, i, n) * 3)) * SHADE_MAX * 100) / 100;
+      const f = facing(deg, i, n);
+      const v = Math.round(Math.sqrt(Math.min(1, f * 3)) * SHADE_MAX * 100) / 100;
       if (v !== s.lastShade) { s.lastShade = v; s.shade.style.opacity = String(v); }
+      // Whichever cover faces front is drawn a little bigger, overlapping its neighbours.
+      const sc = Math.round(frontScale(f) * 200) / 200;
+      if (sc !== s.lastScale) {
+        s.lastScale = sc;
+        s.el.style.transform = `${s.base} translateZ(${Math.round(frontLift(f, builtW))}px) scale(${sc})`;
+      }
     }
   };
 
@@ -106,18 +113,20 @@ export function createCarousel(root: HTMLElement): Carousel {
     const n = books.length;
     const cardW = fader.offsetWidth || CARD_W_FALLBACK; // --card-w is a min() expression; read the result
     builtW = cardW;
-    const r = ringRadius(n, cardW);
+    // Negative gap: neighbours tuck behind the front cover instead of leaving space between.
+    const r = ringRadius(n, cardW, -0.25 * cardW);
     const seg = n ? 360 / n : 0;
     ring.style.transition = 'none';
     ring.replaceChildren();
     slots = books.map((book, i) => {
       const el = document.createElement('div');
       el.className = 'car-slot';
-      el.style.transform = `rotateY(${i * seg}deg) translateZ(${r}px)`;
+      const base = `rotateY(${i * seg}deg) translateZ(${r}px)`;
+      el.style.transform = base;
       const { face, shade } = makeFace(book);
       el.append(face);
       ring.append(el);
-      return { el, face, shade, book, lastShade: -1 };
+      return { el, face, shade, book, lastShade: -1, base, lastScale: 1 };
     });
     // Pull the ring back by its radius so the front card sits at natural size; tilt to look down on it.
     tilt.style.transform = `translateZ(${-r}px) rotateX(-8deg)`;
@@ -170,6 +179,7 @@ export function createCarousel(root: HTMLElement): Carousel {
       s.shade = faces[i].shade;
       s.book = books[i];
       s.lastShade = -1;
+      s.lastScale = -1;
     });
     shownKey = keyOf(books);
   };

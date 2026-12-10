@@ -38,6 +38,33 @@ export function facing(angleDeg: number, i: number, n: number): number {
   return (1 - Math.cos(rel)) / 2;
 }
 
+/** How much bigger the front cover is drawn than its neighbours. */
+export const FRONT_BOOST = 0.12;
+
+/**
+ * Scale for a card from its `facing` value (0 = front, 1 = away): the front cover is
+ * 1 + FRONT_BOOST, falling off fast so neighbours stay at about natural size.
+ */
+export function frontScale(f: number): number {
+  const k = frontness(f);
+  return 1 + FRONT_BOOST * k * k;
+}
+
+/** How far (as a share of card width) the front cover is pulled toward the viewer. */
+export const FRONT_LIFT = 0.3;
+
+/**
+ * Extra translateZ for a card from its `facing` value, so the front cover sits in front of its
+ * neighbours' inner edges (in a tight ring they would otherwise poke through it).
+ */
+export function frontLift(f: number, cardW: number): number {
+  const k = frontness(f);
+  return FRONT_LIFT * cardW * k * k;
+}
+
+/** 1 at the front, 0 from about 45° away. */
+const frontness = (f: number): number => Math.max(0, 1 - f * 6);
+
 /** Rotation angle (deg) encoded in a CSS rotateY matrix (m11 = cos, m13 = -sin). */
 export function angleFromMatrix(m11: number, m13: number): number {
   return (Math.atan2(-m13, m11) * 180) / Math.PI;

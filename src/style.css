@@ -18,7 +18,7 @@
 
   /* Covers scale with the phone: as wide as half the screen, capped by height (svh stays put when
      Safari's toolbar collapses). carousel.ts measures the rendered width for the ring radius. */
-  --card-w: min(46vw, 36svh, 220px);
+  --card-w: min(62vw, 28svh, 260px);
   --card-h: calc(var(--card-w) * 1.5);
   color-scheme: dark;
 }

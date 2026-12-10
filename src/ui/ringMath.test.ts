@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ringRadius, frontIndex, facing, angleFromMatrix, readableText, clothColor, tileRing } from './ringMath';
+import { ringRadius, frontIndex, facing, angleFromMatrix, readableText, clothColor, tileRing, frontScale, frontLift } from './ringMath';
 import { spinTargetAngle } from '../pick';
 
 describe('ringRadius', () => {
@@ -85,5 +85,30 @@ describe('tileRing', () => {
     expect(tileRing(ids(8))).toEqual(ids(8));
     expect(tileRing(ids(12))).toEqual(ids(12));
     expect(tileRing([])).toEqual([]);
+  });
+});
+
+describe('overlapping ring with a larger front cover', () => {
+  it('a negative gap pulls neighbours in so they tuck behind the front cover', () => {
+    const tight = ringRadius(8, 180, -45);
+    expect(tight).toBeLessThan(ringRadius(8, 180, 18));
+    expect(2 * tight * Math.sin(Math.PI / 8)).toBeLessThan(180); // chord < card width → overlap
+  });
+
+  it('frontScale makes only the front cover noticeably bigger', () => {
+    expect(frontScale(0)).toBeCloseTo(1.12, 5);
+    expect(frontScale(facing(45, 0, 8))).toBeLessThan(1.01); // neighbours stay near natural size
+    expect(frontScale(1)).toBe(1);
+  });
+});
+
+describe('front cover sits in front of its neighbours (no edges poking through)', () => {
+  it.each([3, 8, 12])('with %i covers, the lifted front plane is ahead of a neighbour\'s inner edge', (n) => {
+    const w = 210;
+    const r = ringRadius(n, w, -0.25 * w);
+    const seg = (2 * Math.PI) / n;
+    const neighbourInnerEdgeZ = r * Math.cos(seg) + (w / 2) * Math.sin(seg);
+    expect(r + frontLift(0, w)).toBeGreaterThan(neighbourInnerEdgeZ + 8);
+    expect(frontLift(1, w)).toBe(0);
   });
 });
