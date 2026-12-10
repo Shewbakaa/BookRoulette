@@ -7,7 +7,7 @@ const TOMB_KEY = 'bookroulette.tombstones.v1';
 export type ChangeOrigin = 'local' | 'remote';
 // Book-cloth colours: terracotta, forest, navy, oxblood, mustard, slate, plum, olive.
 // Only new books use these; stored books keep their saved colour.
-const PALETTE = ['#a4532f', '#2f4a3a', '#1e2a44', '#6b2430', '#a07a2a', '#3f4a52', '#4f3550', '#5b5a32'];
+const PALETTE = ['#733a21', '#2f4a3a', '#1e2a44', '#6b2430', '#5b4618', '#3f4a52', '#4f3550', '#4c4b29'];
 
 /** Deterministic card colour for a title (also used for add-form previews). */
 export function colorFor(title: string): string {

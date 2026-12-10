@@ -61,9 +61,11 @@ describe('readableText', () => {
 
 describe('clothColor', () => {
   it('maps the old neon palette index-for-index and passes others through', () => {
-    expect(clothColor('#e6194b')).toBe('#a4532f');
-    expect(clothColor('#F032E6')).toBe('#5b5a32');
-    expect(clothColor('#a4532f')).toBe('#a4532f');
+    expect(clothColor('#e6194b')).toBe('#733a21');
+    expect(clothColor('#F032E6')).toBe('#4c4b29');
+    expect(clothColor('#a4532f')).toBe('#733a21'); // earlier lighter cloth shades deepen for AAA
+    expect(clothColor('#a07a2a')).toBe('#5b4618');
+    expect(clothColor('#2f4a3a')).toBe('#2f4a3a');
     expect(clothColor('#123456')).toBe('#123456');
   });
 });

@@ -91,10 +91,17 @@ export function readableText(hex: string): '#21170a' | '#efe4cf' {
 }
 
 const OLD_PALETTE = ['#e6194b', '#f58231', '#ffe119', '#3cb44b', '#42d4f4', '#4363d8', '#911eb4', '#f032e6'];
-const CLOTH_PALETTE = ['#a4532f', '#2f4a3a', '#1e2a44', '#6b2430', '#a07a2a', '#3f4a52', '#4f3550', '#5b5a32'];
+/** Book-cloth colours, deep enough that light title text passes WCAG AAA (7:1). Keep in step with store.ts. */
+export const CLOTH_PALETTE = ['#733a21', '#2f4a3a', '#1e2a44', '#6b2430', '#5b4618', '#3f4a52', '#4f3550', '#4c4b29'];
+/** The first, lighter cloth shades (stored on books added before the AAA pass). */
+const EARLY_CLOTH = ['#a4532f', '#2f4a3a', '#1e2a44', '#6b2430', '#a07a2a', '#3f4a52', '#4f3550', '#5b5a32'];
 
-/** Display colour for a stored book colour: the old neon palette maps to the cloth palette; anything else passes through. */
+/**
+ * Display colour for a stored book colour: the old neon palette and the earlier lighter cloth
+ * shades map to the current cloth palette; anything else passes through.
+ */
 export function clothColor(hex: string): string {
-  const i = OLD_PALETTE.indexOf(hex.trim().toLowerCase());
+  const h = hex.trim().toLowerCase();
+  const i = Math.max(OLD_PALETTE.indexOf(h), EARLY_CLOTH.indexOf(h));
   return i >= 0 ? CLOTH_PALETTE[i] : hex;
 }
