@@ -925,13 +925,16 @@ button { font: inherit; color: inherit; }
 /* viewfinder */
 .scan-cam {
   position: relative;
-  min-height: 220px;
+  /* Short, wide window: barcodes are horizontal, and Photo / Manual stay on screen below. The
+     video keeps its own size and is centred, so the scan box (its middle) stays in view. */
+  height: min(34svh, 72vw, 300px);
   border-radius: 4px;
   overflow: hidden;
   background: var(--bg-0);
   border: 1px solid var(--line);
 }
 .scan-viewport, .scan-viewport video { width: 100% !important; display: block; }
+.scan-viewport { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
 .scan-viewport video { object-fit: cover; }
 /* html5-qrcode's own white-cornered box is replaced by the brass brackets below */
 .scan-viewport #qr-shaded-region { display: none; }
@@ -941,7 +944,7 @@ button { font: inherit; color: inherit; }
   right: 7%;
   top: 0;
   bottom: 0;
-  height: 44%;
+  height: 56%; /* ≈ scanner.ts qrbox on the cropped window */
   margin: auto 0; /* vertically centred without a translate */
   z-index: 2;
   pointer-events: none;

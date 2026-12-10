@@ -64,4 +64,18 @@ describe('openAddBook({ start: "search" })', () => {
     open();
     expect(startScanner).toHaveBeenCalledTimes(1);
   });
+
+  it('the search sheet shows only the search box and Add manually (no photo, no Scan instead)', () => {
+    open({ start: 'search' });
+    const t = document.querySelector('.sheet-add')!.textContent!;
+    expect(t).not.toContain('Take a photo');
+    expect(t).not.toContain('Scan instead');
+    expect(t).toContain('Add it manually');
+  });
+
+  it('the scan sheet has no search box', () => {
+    open();
+    expect(document.querySelector('.sheet-add input[name="q"]')).toBeNull();
+    expect(document.querySelector('.sheet-add')!.textContent).toContain('Take a photo');
+  });
 });

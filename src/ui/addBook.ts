@@ -297,13 +297,11 @@ export function openAddBook(opts: { isbn?: string; start?: 'scan' | 'search' } =
     );
   };
 
-  /** Search-first view: focused box, plus photo, scan and manual fallbacks. Camera stays off. */
+  /** Search-first view: focused box and a manual fallback. Camera stays off. */
   const showSearch = (): void => {
     sheet.setTitle('Find a book');
     const box = searchBox();
-    const scan = btn('btn-tertiary add-rescan', 'Scan instead');
-    scan.addEventListener('click', () => showScan());
-    swap(box, photoButton(), scan, manualButton({}, 'Add it manually'));
+    swap(box, manualButton({}, 'Add it manually'));
     // Synchronously, inside the tap that opened the sheet, so iOS raises the keyboard.
     box.querySelector<HTMLInputElement>('input[name="q"]')?.focus({ preventScroll: true });
   };
@@ -321,8 +319,8 @@ export function openAddBook(opts: { isbn?: string; start?: 'scan' | 'search' } =
     const starting = el('div', 'scan-starting', 'Starting camera…');
     cam.append(viewport, frame, starting);
     const hint = el('p', 'add-hint', 'Hold about a hand’s length from the barcode');
-    const or = el('p', 'add-or', 'Won’t scan? Search instead');
-    const my = swap(cam, hint, photoButton(), or, searchBox(), manualButton({}, 'Add it manually'));
+    const manual = manualButton({}, 'Add it manually');
+    const my = swap(cam, hint, photoButton(), manual);
     scanning = true;
 
     startScanner(viewport, (isbn) => { void handle(isbn); })
@@ -337,7 +335,7 @@ export function openAddBook(opts: { isbn?: string; start?: 'scan' | 'search' } =
         sheet.setTitle(MSG.manual);
         cam.replaceWith(el('p', 'add-note add-note-info', cameraErrorMessage(err)));
         hint.remove();
-        or.textContent = 'Search for your book';
+        manual.before(el('p', 'add-or', 'Search for your book'), searchBox()); // no camera: search instead
       });
   };
 

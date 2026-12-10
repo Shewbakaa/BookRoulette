@@ -109,3 +109,10 @@ describe('layout scales with the cover', () => {
     expect(rule).not.toMatch(/240px/);
   });
 });
+
+describe('scanner size', () => {
+  it('caps the viewfinder height so the buttons under it stay on screen', () => {
+    const rule = css.match(/\.scan-cam\s*\{[^}]*\}/)![0];
+    expect(rule).toMatch(/height:\s*min\(/);
+  });
+});
