@@ -166,14 +166,20 @@ onSpinLanded((winner) => {
   }, reducedMotion() ? 150 : 650);
 });
 
+/** Shows the Now reading bar; the screen gets smaller covers while it is up (see style.css). */
+const showReading = (): void => {
+  const book = store.current();
+  app.querySelector('.screen')!.classList.toggle('has-reading', !!book);
+  renderReadingBanner(readingSlot, book);
+};
 store.subscribe(() => {
   filter.update(store.books());
   refresh();
-  renderReadingBanner(readingSlot, store.current());
+  showReading();
 });
 filter.update(store.books());
 refresh();
-renderReadingBanner(readingSlot, store.current());
+showReading();
 
 // Menu drawer.
 const countOf = (status: Book['status']): number => store.books().filter((b) => b.status === status).length;

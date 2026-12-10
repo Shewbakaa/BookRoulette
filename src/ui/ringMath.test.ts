@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ringRadius, frontIndex, facing, angleFromMatrix, readableText, clothColor, tileRing, frontScale, frontLift } from './ringMath';
+import { ringRadius, frontIndex, facing, angleFromMatrix, readableText, clothColor, tileRing, frontScale, frontLift, slotDistance } from './ringMath';
 import { spinTargetAngle } from '../pick';
 
 describe('ringRadius', () => {
@@ -88,27 +88,28 @@ describe('tileRing', () => {
   });
 });
 
-describe('overlapping ring with a larger front cover', () => {
-  it('a negative gap pulls neighbours in so they tuck behind the front cover', () => {
-    const tight = ringRadius(8, 180, -45);
-    expect(tight).toBeLessThan(ringRadius(8, 180, 18));
-    expect(2 * tight * Math.sin(Math.PI / 8)).toBeLessThan(180); // chord < card width → overlap
+describe('larger, lifted front cover', () => {
+  it('slotDistance measures how far a cover is from the front, in slot widths', () => {
+    expect(slotDistance(0, 0, 8)).toBeCloseTo(0);
+    expect(slotDistance(0, 1, 8)).toBeCloseTo(1);
+    expect(slotDistance(0, 7, 8)).toBeCloseTo(1);
+    expect(slotDistance(-22.5, 1, 8)).toBeCloseTo(0.5);
+    expect(slotDistance(0, 4, 8)).toBeCloseTo(4);
   });
 
-  it('frontScale makes only the front cover noticeably bigger', () => {
+  it('only the front cover is boosted; its neighbours stay natural size at rest', () => {
     expect(frontScale(0)).toBeCloseTo(1.12, 5);
-    expect(frontScale(facing(45, 0, 8))).toBeLessThan(1.01); // neighbours stay near natural size
     expect(frontScale(1)).toBe(1);
+    expect(frontLift(1, 200)).toBe(0);
+    expect(frontScale(0.5)).toBeGreaterThan(1);
+    expect(frontScale(0.5)).toBeLessThan(1.12);
   });
-});
 
-describe('front cover sits in front of its neighbours (no edges poking through)', () => {
-  it.each([3, 8, 12])('with %i covers, the lifted front plane is ahead of a neighbour\'s inner edge', (n) => {
+  it.each([3, 8, 12, 30, 60])('with %i covers the front cover sits in front of its neighbours (no edges poking through)', (n) => {
     const w = 210;
-    const r = ringRadius(n, w, -0.25 * w);
+    const r = ringRadius(n, w, 0);
     const seg = (2 * Math.PI) / n;
-    const neighbourInnerEdgeZ = r * Math.cos(seg) + (w / 2) * Math.sin(seg);
+    const neighbourInnerEdgeZ = r * Math.cos(seg) + (w / 2) * Math.sin(seg); // neighbour is not lifted at rest
     expect(r + frontLift(0, w)).toBeGreaterThan(neighbourInnerEdgeZ + 8);
-    expect(frontLift(1, w)).toBe(0);
   });
 });

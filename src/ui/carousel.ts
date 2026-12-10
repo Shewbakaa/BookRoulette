@@ -3,7 +3,7 @@ import type { Book } from '../types';
 import { spinTargetAngle } from '../pick';
 import { sound } from '../sound';
 import { bookCard } from './bookCard';
-import { angleFromMatrix, facing, frontIndex, frontLift, frontScale, ringRadius, tileRing } from './ringMath';
+import { angleFromMatrix, facing, frontIndex, frontLift, frontScale, ringRadius, slotDistance, tileRing } from './ringMath';
 import { reducedMotion } from './fx';
 
 export interface Carousel {
@@ -91,10 +91,11 @@ export function createCarousel(root: HTMLElement): Carousel {
       const v = Math.round(Math.sqrt(Math.min(1, f * 3)) * SHADE_MAX * 100) / 100;
       if (v !== s.lastShade) { s.lastShade = v; s.shade.style.opacity = String(v); }
       // Whichever cover faces front is drawn a little bigger, overlapping its neighbours.
-      const sc = Math.round(frontScale(f) * 200) / 200;
+      const d = slotDistance(deg, i, n);
+      const sc = Math.round(frontScale(d) * 200) / 200;
       if (sc !== s.lastScale) {
         s.lastScale = sc;
-        s.el.style.transform = `${s.base} translateZ(${Math.round(frontLift(f, builtW))}px) scale(${sc})`;
+        s.el.style.transform = `${s.base} translateZ(${Math.round(frontLift(d, builtW))}px) scale(${sc})`;
       }
     }
   };
@@ -113,8 +114,8 @@ export function createCarousel(root: HTMLElement): Carousel {
     const n = books.length;
     const cardW = fader.offsetWidth || CARD_W_FALLBACK; // --card-w is a min() expression; read the result
     builtW = cardW;
-    // Negative gap: neighbours tuck behind the front cover instead of leaving space between.
-    const r = ringRadius(n, cardW, -0.25 * cardW);
+    // Edge to edge; the lifted, larger front cover is what overlaps its neighbours.
+    const r = ringRadius(n, cardW, 0);
     const seg = n ? 360 / n : 0;
     ring.style.transition = 'none';
     ring.replaceChildren();
@@ -129,7 +130,9 @@ export function createCarousel(root: HTMLElement): Carousel {
       return { el, face, shade, book, lastShade: -1, base, lastScale: 1 };
     });
     // Pull the ring back by its radius so the front card sits at natural size; tilt to look down on it.
-    tilt.style.transform = `translateZ(${-r}px) rotateX(-8deg)`;
+    // Tilt about the front cover, not the ring's centre: pivoting at the centre drops the front
+    // cover by r·sin(8°), which grows with the ring and pushes it off the bottom of the stage.
+    tilt.style.transform = `rotateX(-8deg) translateZ(${-r}px)`;
     setAngle(0);
     shadeAll(0);
     shownKey = keyOf(books);
@@ -154,15 +157,18 @@ export function createCarousel(root: HTMLElement): Carousel {
     pointer.style.top = `${Math.round(top - 27)}px`; // 26px tall wedge, tip at y=25, 2px gap
   };
   let resizeRaf = 0;
-  window.addEventListener('resize', () => {
+  const onResize = (): void => {
     cancelAnimationFrame(resizeRaf);
     resizeRaf = requestAnimationFrame(() => {
       if (spinning) return;
-      // Covers resize with the screen (rotation); rebuild so the ring radius matches.
+      // Covers resize with the screen or the Now reading bar; rebuild so the ring radius matches.
       if (fader.offsetWidth !== builtW && slots.length) build(slots.map((s) => s.book));
       else placePointer();
     });
-  });
+  };
+  // Watch the carousel itself: it changes size on rotation and when the Now reading bar comes and goes.
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(onResize).observe(root);
+  else window.addEventListener('resize', onResize);
 
   /** Swap card contents in place (same ring size), reusing faces already on screen. */
   const reassign = (books: Book[]): void => {

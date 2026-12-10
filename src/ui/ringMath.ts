@@ -42,11 +42,21 @@ export function facing(angleDeg: number, i: number, n: number): number {
 export const FRONT_BOOST = 0.12;
 
 /**
- * Scale for a card from its `facing` value (0 = front, 1 = away): the front cover is
- * 1 + FRONT_BOOST, falling off fast so neighbours stay at about natural size.
+ * How far card `i` is from the front at ring angle `deg`, in slot widths
+ * (0 = facing the viewer, 1 = the next card along, up to n/2 at the back).
  */
-export function frontScale(f: number): number {
-  const k = frontness(f);
+export function slotDistance(deg: number, i: number, n: number): number {
+  if (n <= 0) return 0;
+  const a = mod(deg + (i * 360) / n, 360);
+  return Math.min(a, 360 - a) / (360 / n);
+}
+
+/** 1 at the front, falling to 0 one slot away, so only the front cover is boosted. */
+const frontness = (slots: number): number => Math.max(0, 1 - slots);
+
+/** Scale from `slotDistance`: the front cover is 1 + FRONT_BOOST, neighbours natural size. */
+export function frontScale(slots: number): number {
+  const k = frontness(slots);
   return 1 + FRONT_BOOST * k * k;
 }
 
@@ -54,16 +64,13 @@ export function frontScale(f: number): number {
 export const FRONT_LIFT = 0.3;
 
 /**
- * Extra translateZ for a card from its `facing` value, so the front cover sits in front of its
- * neighbours' inner edges (in a tight ring they would otherwise poke through it).
+ * Extra translateZ from `slotDistance`, so the front cover sits in front of its neighbours
+ * and overlaps them without the covers passing through each other.
  */
-export function frontLift(f: number, cardW: number): number {
-  const k = frontness(f);
+export function frontLift(slots: number, cardW: number): number {
+  const k = frontness(slots);
   return FRONT_LIFT * cardW * k * k;
 }
-
-/** 1 at the front, 0 from about 45° away. */
-const frontness = (f: number): number => Math.max(0, 1 - f * 6);
 
 /** Rotation angle (deg) encoded in a CSS rotateY matrix (m11 = cos, m13 = -sin). */
 export function angleFromMatrix(m11: number, m13: number): number {

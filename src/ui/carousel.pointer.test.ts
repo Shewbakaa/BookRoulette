@@ -50,3 +50,24 @@ describe('small rings', () => {
     expect(p.style.top).toMatch(/^-?\d+(\.\d+)?px$/);
   });
 });
+
+describe('carousel size changes', () => {
+  it('watches its own size (e.g. the Now reading bar appearing) to re-place the pointer', () => {
+    const observed: Element[] = [];
+    const prev = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+      constructor(_cb: ResizeObserverCallback) {}
+      observe(el: Element) { observed.push(el); }
+      unobserve() {}
+      disconnect() {}
+    };
+    try {
+      const root = document.createElement('section');
+      document.body.append(root);
+      createCarousel(root);
+      expect(observed).toContain(root);
+    } finally {
+      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = prev;
+    }
+  });
+});

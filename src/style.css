@@ -18,7 +18,7 @@
 
   /* Covers scale with the phone: as wide as half the screen, capped by height (svh stays put when
      Safari's toolbar collapses). carousel.ts measures the rendered width for the ring radius. */
-  --card-w: min(62vw, 28svh, 260px);
+  --card-w: min(62vw, 31svh, 260px);
   --card-h: calc(var(--card-w) * 1.5);
   color-scheme: dark;
 }
@@ -87,6 +87,11 @@ button { font: inherit; color: inherit; }
 /* "Now reading" line mounts here. */
 .reading-slot { position: relative; padding: 0 16px; }
 .reading-slot:empty { display: none; }
+/* The Now reading bar takes ~76px of height: smaller covers so the front one never runs under Spin. */
+.screen.has-reading {
+  --card-w: min(62vw, 25svh, 260px);
+  --card-h: calc(var(--card-w) * 1.5); /* re-derive: :root computed it from the larger width */
+}
 
 /* ---------- Genre Filter dropdown: trigger + checkbox panel, checked rows float to the top ---------- */
 .gf { position: relative; z-index: 20; padding: 4px 16px 0; }
